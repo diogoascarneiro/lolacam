@@ -3,7 +3,7 @@ $env:JAVA_HOME = "$tools\jdk-17.0.21.1+2"
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $adb = "$tools\sdk\platform-tools\adb.exe"
 
-& "$tools\gradle-8.9\bin\gradle.bat" assembleDebug --console=plain -q
+& .\gradlew.bat assembleDebug --console=plain -q
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 if (-not (& $adb devices | Select-String "emulator|device$")) {

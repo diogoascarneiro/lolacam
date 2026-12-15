@@ -1,59 +1,54 @@
 # Handover
 
-lolacam is an Android camera app for shooting photos with old film looks, inspired by Old Roll.
+lolacam is an Android camera app for shooting photos and video with old film looks, inspired by Old Roll.
 It is a personal project, free and with no ads.
 
-Stack: Kotlin, Jetpack Compose, CameraX, min SDK 29 (Android 10).
+Stack: Kotlin, Jetpack Compose, CameraX, Media3 Transformer (video export), min SDK 29 (Android 10).
 
-## What works today
+## Status
+
+All the features from the old "planned" list are now written and the app **compiles** (`assembleDebug` passes).
+**None of the new code has been run on a device or emulator.** The dev PC had no hardware virtualization when this was written, so everything below marked "new" needs a first test on a real phone.
 
 | Area | Status |
 |---|---|
-| Rear camera with live film filter on the preview | Works |
-| Filters: Original, Gold 200, Fuji C, Portra, Cine, Faded, B&W | Works |
-| Rule-of-thirds grid, toggle in the top bar, on by default | Works |
-| Optional tilt level: toggle off by default, sensor only runs while on, line turns green within 1.5 degrees of flat | Built, toggle not tested on a device |
-| Shutter opens the editor with the chosen filter | Works |
-| Editor: filter intensity slider | Works |
-| Save to `Pictures/lolacam` | Works |
-| Dalmatian app icon with blue eyes | Works, drawn by hand as a vector (rough) |
+| Rear camera with live film filter | Worked before this round |
+| Rule-of-thirds grid, tilt level | Worked / level toggle never tested on a device |
+| Editor: filter intensity, grain, leak, Polaroid and 35mm frames, crop, rotate, gallery import | Built earlier, never verified |
+| Save to `Pictures/lolacam` | Worked before this round |
+| Remember last filter (and grid setting) | New, untested |
+| 16 film stocks (added Ektar, Velvia, Kodachrome, 800T, Lomo, Cross, Instant, Sepia, Tri-X, HP5) | New, untested; the numbers are guesses and need tuning by eye |
+| Vignette: toggle on camera, slider in editor | New, untested |
+| Dust and scratches: toggle on camera, slider + shuffle in editor | New, untested |
+| Grain on the live preview (animated) | New, untested |
+| Light leaks and frames on the live preview | New, untested. The preview uses normal blending, the saved photo uses Screen, so they look slightly different |
+| Front camera (FLIP button, only shown when the phone has one) | New, untested; photos are mirrored in code to match the preview |
+| Video (PHOTO/VIDEO switch beside the shutter) | New, untested. See "How video works" |
+| More stocks and user presets | Stocks added. "SAVE LOOK" on the camera and in the editor saves filter, strength, grain, vignette, dust, leak and frame as a named look. Delete looks in Settings |
+| Before/after compare | Press and hold the camera preview or the editor image |
+| Settings screen | New, untested: default grain and vignette, stamp default and format, Polaroid color, saved looks |
+| Date stamp | New, untested. Off by default (the owner does not care about it), toggle with STAMP on the camera or the Stamp tab in the editor. Photos only |
 
-## Planned features
+## How video works
 
-Not built yet, in the order they came up.
+CameraX records the raw clip. Media3 Transformer then re-encodes it (H.264) with:
 
-| Feature | Notes |
-|---|---|
-| Date stamp on photos | Orange digits, like a film camera date back. Old Roll has this |
-| Dust and scratches overlay | Random specks and hairlines over the photo |
-| Vignette | Darkened corners, adjustable |
-| Grain applied to the live preview | Grain is only visible in the editor today |
-| Light leaks on the live preview | Leaks are only applied after shooting |
-| Frames on the live preview | Polaroid and 35mm are chosen in the editor today |
-| Front camera | The app only uses the rear camera now |
-| Video support | Would need a different capture and render pipeline |
-| More film stocks | Other stocks and maybe user-made filter presets |
-| Before/after compare | Press and hold the preview to see the original |
-| Remember the last used filter | The app starts on Gold 200 every launch |
-| Settings screen | Frame color, stamp format, default grain |
+1. the film filter as one 4x4 color matrix (`FilmFilter.matrix4x4ColumnMajor`), then
+2. one overlay holding leak, vignette, dust, frame and grain. Grain cycles through 4 pre-rendered frames at about 12 fps.
 
-## Built but not verified
-
-- Light leaks (Warm, Red, Amber) in the editor
-- Polaroid frame
-- 35mm frame with sprocket holes
-- Crop (1:1, 4:3, 3:4) and rotate 90 degrees
-- Picking a photo from the gallery and editing it
-- The level toggle and its tilt direction
+The result is saved to `Movies/lolacam`. The date stamp is not applied to video.
+Things to check first on a device: the overlay covers the whole frame, the colors match the preview, audio is kept, and a clip shot on the front camera is not flipped.
+If `OverlayEffect` misplaces the overlay, set `OverlaySettings` scale in `VideoProcessor.kt` so it matches the frame size.
 
 ## Known limitations
 
 - Portrait only.
-- Rear camera only.
-- The emulator camera takes a few seconds to bind. A shutter tap before that shows "Not bound to a valid Camera"; a real phone should be fine.
 - The level line's tilt direction is not verified on a real device. If it leans the wrong way, flip the sign in `CameraScreen.kt`.
 - The icon is a first draft. Worth redrawing before publishing.
 - No photo library screen: saved photos only appear in the phone's gallery app.
+- Video is processed after recording, so a long clip means a wait. There is no progress bar.
+- Live preview effects are an approximation of the saved result (blend modes differ).
+- The emulator camera takes a few seconds to bind. A shutter tap before that shows "Not bound to a valid Camera".
 
 ## How to build and test
 
@@ -67,26 +62,30 @@ $env:JAVA_HOME="C:\Users\diogo\android-dev\jdk-17.0.21.1+2"
 ```
 
 `run.ps1` builds, boots the `lola` emulator if needed, installs the APK and opens the app.
-The Android SDK and JDK live in `C:\Users\diogo\android-dev`, which is outside the repo.
-`local.properties` points at that SDK and is git-ignored.
+The JDK and Android SDK live in `C:\Users\diogo\android-dev`, outside the repo. `local.properties` points at that SDK and is git-ignored (`sdk.dir=C:/Users/diogo/android-dev/sdk`).
+The `lola` emulator image is installed, but the emulator needs hardware virtualization (BIOS setting plus the Windows Hypervisor Platform feature). Until that is on, test on a USB phone with `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
 
 ## Code map
 
 | File | What it does |
 |---|---|
-| `MainActivity.kt` | App root, camera screen vs editor screen, gallery picker |
-| `CameraScreen.kt` | CameraX preview, filter chips, grid, level overlay, shutter |
-| `EditorScreen.kt` | Preview render, filter, grain, leak, frame, crop and save controls |
-| `Filters.kt` | Film filter definitions as color matrices |
-| `Processor.kt` | Final render: filter, leak, grain, polaroid and 35mm frames |
+| `MainActivity.kt` | App root: camera, editor and settings screens, gallery picker |
+| `CameraScreen.kt` | CameraX preview, filter and look chips, effect toggles, live overlays, compare, front camera, photo and video capture |
+| `EditorScreen.kt` | Preview render and the tabbed edit controls, compare, save |
+| `SettingsScreen.kt` | Defaults and saved looks |
+| `AppSettings.kt` | SharedPreferences settings and `LookPreset` |
+| `Filters.kt` | Film stocks as color matrices, plus the 4x4 form used for video |
+| `Processor.kt` | Final photo render, and `renderOverlay` for the live preview and video |
+| `VideoProcessor.kt` | Media3 export of a recorded clip with the look baked in |
 | `LevelSensor.kt` | Accelerometer roll angle, only listens while the level is on |
-| `Storage.kt` | Save to MediaStore, decode picked photos |
+| `Storage.kt` | Save photos and videos to MediaStore, decode picked photos, read EXIF date |
+| `Ui.kt` | Shared chips, slider, name dialog |
 | `Theme.kt` | Dark retro colors (ink, cream, amber) |
 | `app/src/main/res/drawable/ic_dalmatian.xml` | App icon |
 
 ## Suggested next steps
 
-1. Test the unverified list above on a real phone.
-2. Add the date stamp, since it is the most visible Old Roll trait still missing.
-3. Add dust and scratches, and the vignette.
-4. Draw a polished dalmatian icon.
+1. Run on a phone and go through every "untested" row above.
+2. Tune the new film stocks and effect strengths by eye.
+3. Draw a polished dalmatian icon.
+4. Add a photo library screen and a progress bar for video export.

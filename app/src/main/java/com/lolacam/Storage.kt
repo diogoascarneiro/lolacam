@@ -4,8 +4,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 object Storage {
     private const val MAX_IMPORT_SIDE = 2560
@@ -21,6 +25,29 @@ object Storage {
         context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             ?: return false
         return true
+    }
+
+    fun saveVideoToGallery(context: Context, file: File): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "lolacam_${System.currentTimeMillis()}.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/lolacam")
+        }
+        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        context.contentResolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output) } }
+            ?: return false
+        return true
+    }
+
+    /** The photo's own capture time when it has one, so an imported shot gets its real date stamp. */
+    fun takenAt(context: Context, uri: Uri): Long {
+        val fallback = System.currentTimeMillis()
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val raw = ExifInterface(stream).getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: return@use fallback
+                SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(raw)?.time ?: fallback
+            } ?: fallback
+        }.getOrDefault(fallback)
     }
 
     fun loadFromUri(context: Context, uri: Uri): Bitmap {

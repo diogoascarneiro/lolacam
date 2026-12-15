@@ -1,0 +1,96 @@
+package com.lolacam
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.RgbMatrix
+import androidx.media3.effect.TextureOverlay
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Bakes the look into a recorded video: the film filter as a color matrix,
+ * then leak, vignette, dust, animated grain and frame as one overlay on top.
+ * The date stamp is photo-only.
+ */
+object VideoProcessor {
+    private const val GRAIN_FRAME_COUNT = 4
+    private const val GRAIN_FRAME_DURATION_US = 80_000L
+
+    suspend fun render(context: Context, input: File, params: EditParams): File {
+        val (width, height) = withContext(Dispatchers.IO) { uprightSize(input) }
+        val grainFrames = withContext(Dispatchers.Default) {
+            List(GRAIN_FRAME_COUNT) { Processor.renderOverlay(width, height, params, includeGrain = true, grainPhase = it) }
+        }
+        val overlay = object : BitmapOverlay() {
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                val index = (presentationTimeUs / GRAIN_FRAME_DURATION_US).toInt().mod(grainFrames.size)
+                return grainFrames[index]
+            }
+        }
+
+        val colorMatrix = params.filter.matrix4x4ColumnMajor(params.filterStrength)
+        val videoEffects = ImmutableList.of<Effect>(
+            RgbMatrix { _, _ -> colorMatrix },
+            OverlayEffect(listOf<TextureOverlay>(overlay)),
+        )
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
+            .setEffects(Effects(emptyList(), videoEffects))
+            .build()
+        val output = File(context.cacheDir, "lolacam_out_${System.currentTimeMillis()}.mp4")
+
+        return withContext(Dispatchers.Main) { export(context, edited, output) }
+    }
+
+    private suspend fun export(context: Context, item: EditedMediaItem, output: File): File =
+        suspendCancellableCoroutine { continuation ->
+            val transformer = Transformer.Builder(context)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .addListener(
+                    object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            continuation.resume(output)
+                        }
+
+                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                            continuation.resumeWithException(exportException)
+                        }
+                    },
+                )
+                .build()
+            continuation.invokeOnCancellation { transformer.cancel() }
+            transformer.start(item, output.absolutePath)
+        }
+
+    /** Width and height as the viewer sees them, after the recorder's rotation flag. */
+    private fun uprightSize(file: File): Pair<Int, Int> {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            fun field(key: Int) = retriever.extractMetadata(key)?.toIntOrNull() ?: 0
+            val width = field(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val height = field(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val rotation = field(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            return if (rotation == 90 || rotation == 270) height to width else width to height
+        } finally {
+            retriever.release()
+        }
+    }
+}

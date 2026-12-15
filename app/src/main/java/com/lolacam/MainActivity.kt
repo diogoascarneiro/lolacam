@@ -26,27 +26,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private class EditSession(val photo: Bitmap, val filter: FilmFilter)
+private class EditSession(val photo: Bitmap, val params: EditParams)
 
 @Composable
 private fun App() {
     val context = LocalContext.current
+    val settings = remember { AppSettings(context) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
+    var showingSettings by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) editing = EditSession(Storage.loadFromUri(context, uri), Filters.all.first())
+        if (uri != null) {
+            val params = settings.startingParams(Filters.all.first()).copy(takenAt = Storage.takenAt(context, uri))
+            editing = EditSession(Storage.loadFromUri(context, uri), params)
+        }
     }
 
     val session = editing
-    if (session == null) {
-        CameraScreen(
-            onCaptured = { photo, filter -> editing = EditSession(photo, filter) },
-            onOpenGallery = {
-                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
+    when {
+        showingSettings -> {
+            BackHandler { showingSettings = false }
+            SettingsScreen(settings = settings, onClose = { showingSettings = false })
+        }
+        session == null -> CameraScreen(
+            settings = settings,
+            onCaptured = { photo, params -> editing = EditSession(photo, params) },
+            onOpenGallery = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onOpenSettings = { showingSettings = true },
         )
-    } else {
-        BackHandler { editing = null }
-        EditorScreen(photo = session.photo, initialFilter = session.filter, onClose = { editing = null })
+        else -> {
+            BackHandler { editing = null }
+            EditorScreen(photo = session.photo, initialParams = session.params, settings = settings, onClose = { editing = null })
+        }
     }
 }
