@@ -7,7 +7,7 @@ Stack: Kotlin, Jetpack Compose, CameraX, Media3 Transformer (video export), min 
 
 ## Status
 
-Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tried on a real phone yet.**
+Tested on the `lola` emulator (Android 15) on 30 Dec 2026 (debug build). **Nothing has been tried on a real phone yet.**
 
 | Area | Status on the emulator |
 |---|---|
@@ -30,6 +30,14 @@ Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tr
 | Compare in the editor, Shuffle dust, shutter sound and vibration | Not tried |
 
 The new film stocks and effect strengths are still guesses that need tuning by eye on a real screen.
+
+## Releases
+
+0.1 is on [GitHub Releases](https://github.com/diogoascarneiro/lolacam/releases) as a signed release APK. Its photo and video capture were checked on the emulator.
+
+The signing key is `android-dev\keys\lolacam-release.jks` in the user folder, outside the repo, with its password in `lolacam-release.properties` next to it.
+**Back up both.** Without them, a new version cannot be installed over an old one.
+A debug build uses a different key, so switching between debug and release on a device means uninstalling first, which removes the kept originals and saved looks.
 
 ## How the look is drawn
 

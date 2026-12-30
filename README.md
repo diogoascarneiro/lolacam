@@ -1,34 +1,65 @@
-# lolacam
+<p align="center">
+  <img src="docs/icon.png" alt="lolacam icon: Lola the dog in an instant photo" width="128">
+</p>
 
-An Android camera app for shooting photos and video with old film looks, in the style of Old Roll.
+<h1 align="center">lolacam</h1>
 
-- 16 live film filters on the camera preview, and the app remembers the last one you used
-- Live grain, vignette, dust and scratches, light leaks and frames on the preview
-- Front and rear camera
-- Photo and video, with the look baked into both
-- Press and hold the preview to see the original
-- Save your own looks as presets
-- Rule-of-thirds grid and an optional tilt level
-- Tap to focus, brightness, pinch zoom, flash and self-timer
-- Photos save by themselves with the look on, and the clean original is kept so any shot can be edited again
-- Editor with filter intensity, grain, vignette, dust, leaks, Polaroid and 35mm frames, date stamp, crop and rotate
-- Import photos from the gallery and edit them the same way
-- Saves to `Pictures/lolacam` and `Movies/lolacam`
-- Built-in library to view, play, edit, share and delete your shots
-- Works in portrait and landscape
+<p align="center">An Android camera app for photos and video with old film looks. Free, no ads.</p>
 
-## Build
+<p align="center">
+  <a href="https://github.com/diogoascarneiro/lolacam/releases/latest"><b>Download the APK</b></a>
+</p>
 
-Open the folder in Android Studio, let Gradle sync, and run on a device with Android 10 or newer.
+<p align="center">
+  <img src="docs/screenshots/camera.jpg" alt="Camera screen" width="24%">
+  <img src="docs/screenshots/editor.jpg" alt="Editor with film choices" width="24%">
+  <img src="docs/screenshots/frame.jpg" alt="Editor with a Polaroid frame" width="24%">
+  <img src="docs/screenshots/library.jpg" alt="Library of saved shots" width="24%">
+</p>
 
-Or build from the command line:
+<p align="center"><sub>Screenshots from the Android emulator. The room is the emulator's pretend camera.</sub></p>
+
+## Features
+
+**Shooting**
+
+- 16 film looks, plus the original, shown live on the camera
+- Grain, vignette, dust, light leaks, Polaroid and 35mm frames, date stamp
+- Photo and video, front and rear camera
+- Tap to focus, brightness, zoom, flash and self-timer
+- Grid and level line
+- Press and hold to see the picture without the look
+
+**After the shot**
+
+- Photos save by themselves, so you can keep shooting
+- The clean original is kept, so you can change the look later
+- Crop, rotate and look strength in the editor
+- Import photos from your phone and give them the same looks
+- Save your favourite mix as your own look
+
+Shots go to `Pictures/lolacam` and `Movies/lolacam`.
+
+## Install
+
+1. On your phone, open the [latest release](https://github.com/diogoascarneiro/lolacam/releases/latest) and download the `.apk` file.
+2. Open the file. If Android asks, allow installs from your browser.
+3. Open lolacam and allow the camera. The microphone is only needed for video sound.
+
+You need Android 10 or newer.
+
+This is an early version. It has been tested on the Android emulator, not yet on a real phone.
+
+## Build it yourself
+
+Open the folder in Android Studio and press Run, or use the command line with JDK 17:
 
 ```
-gradlew assembleDebug
+./gradlew assembleDebug
 ```
 
-See `HANDOVER.md` for the current status and what still needs testing on a device.
+See [AGENTS.md](AGENTS.md) for how the project is laid out and how to work on it, and [HANDOVER.md](HANDOVER.md) for what has been tested.
 
-## Tech
+## Built with
 
-Kotlin, Jetpack Compose, CameraX, Media3 Transformer. Photo effects are drawn with Android `Canvas` and `ColorMatrix`; video uses a color matrix and an overlay in Media3, so no native code is needed.
+Kotlin, Jetpack Compose, CameraX and Media3. The font is [Hanken Grotesk](licenses/HankenGrotesk-OFL.txt).
