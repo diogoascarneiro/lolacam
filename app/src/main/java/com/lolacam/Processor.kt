@@ -50,15 +50,40 @@ enum class CropRatio(val label: String, val ratio: Float?) {
     Portrait("3:4", 3f / 4f),
 }
 
+/** The order is also the number [Optics] knows each lens by. */
+enum class Lens(val label: String) {
+    Normal("Normal"), Fisheye("Fisheye"), Toy("Toy"), Fringe("Fringe");
+
+    fun next(): Lens = entries[(ordinal + 1) % entries.size]
+}
+
+/** The order is also the number [Optics] knows each era by. Print is drawn by [Processor] instead. */
+enum class Era(val label: String) {
+    Film("Film"), Digicam("Digicam"), Tape("Tape"), Print("Print");
+
+    fun next(): Era = entries[(ordinal + 1) % entries.size]
+}
+
 data class EditParams(
     val filter: FilmFilter = Filters.all.first(),
     val filterStrength: Float = 1f,
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val warmth: Float = 0f,
+    val fade: Float = 0f,
     val grain: Float = 0.3f,
     val vignette: Float = 0f,
     val dust: Float = 0f,
     val dustSeed: Int = 1,
     val leakStyle: LeakStyle = LeakStyle.Off,
     val leakStrength: Float = 0.6f,
+    val burn: Float = 0f,
+    val halation: Float = 0f,
+    val glow: Float = 0f,
+    val party: Float = 0f,
+    val sparkle: Float = 0f,
+    val lens: Lens = Lens.Normal,
+    val era: Era = Era.Film,
     val frame: FrameStyle = FrameStyle.None,
     val frameColor: FrameColor = FrameColor.Cream,
     val stamp: Boolean = false,
@@ -68,15 +93,22 @@ data class EditParams(
     val rotationQuarterTurns: Int = 0,
 ) {
     /** The same crop and rotation with every look effect removed, used for press-and-hold compare. */
-    fun withoutLook() = copy(
-        filter = Filters.all.first(),
-        grain = 0f,
-        vignette = 0f,
-        dust = 0f,
-        leakStyle = LeakStyle.Off,
-        frame = FrameStyle.None,
-        stamp = false,
+    fun withoutLook() = EditParams(grain = 0f, takenAt = takenAt, crop = crop, rotationQuarterTurns = rotationQuarterTurns)
+
+    /** Takes over the look of [other]; crop, rotation, date and this shot's own specks stay. */
+    fun withLookOf(other: EditParams) = other.copy(
+        dustSeed = dustSeed,
+        frameColor = frameColor,
+        stamp = stamp,
+        stampFormat = stampFormat,
+        takenAt = takenAt,
+        crop = crop,
+        rotationQuarterTurns = rotationQuarterTurns,
     )
+
+    /** True when something needs the [Optics] shader; plain film colors do not. */
+    val needsOptics: Boolean
+        get() = lens != Lens.Normal || era == Era.Digicam || era == Era.Tape || halation > 0f || glow > 0f || party > 0f
 }
 
 /** Where the picture sits inside its frame, in pixels. */
@@ -98,6 +130,7 @@ object Processor {
     private const val FILM_BAND_COLOR = 0xFF141110.toInt()
     private const val SPROCKET_COLOR = 0xFFF4EFE4.toInt()
     private const val REFERENCE_SIDE = 1400f
+    private const val BURN_TILE = 96
 
     val noiseTile: Bitmap by lazy {
         val size = 256
@@ -111,17 +144,13 @@ object Processor {
 
     fun render(source: Bitmap, params: EditParams): Bitmap {
         val base = cropAndRotate(source, params)
-        val photo = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        val photo = (if (params.needsOptics) PhotoOptics.render(base, params) else null) ?: colored(base, params)
         val canvas = Canvas(photo)
 
-        val colorPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(params.filter.matrix(params.filterStrength))
-        }
-        canvas.drawBitmap(base, 0f, 0f, colorPaint)
-
+        if (params.sparkle > 0f) Sparkle.draw(canvas, photo.width, photo.height, Sparkle.find(photo), params.sparkle)
         drawLeak(canvas, photo.width, photo.height, params.leakStyle, params.leakStrength, BlendMode.SCREEN)
-        drawVignette(canvas, photo.width, photo.height, params.vignette)
-        drawDust(canvas, photo.width, photo.height, params.dust, params.dustSeed)
+        drawBurn(canvas, photo.width, photo.height, params.burn, params.dustSeed, BlendMode.SCREEN)
+        drawCover(canvas, photo.width, photo.height, params)
         if (params.grain > 0f) {
             val paint = grainPaint(params.grain, grainScale(photo.width, photo.height), phase = 0)
             canvas.drawRect(0f, 0f, photo.width.toFloat(), photo.height.toFloat(), paint)
@@ -136,6 +165,13 @@ object Processor {
             drawFrame(this, layout, params)
         }
         return framed
+    }
+
+    private fun colored(base: Bitmap, params: EditParams): Bitmap {
+        val photo = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(params.colorMatrix()) }
+        Canvas(photo).drawBitmap(base, 0f, 0f, paint)
+        return photo
     }
 
     fun frameLayout(photoWidth: Int, photoHeight: Int, frame: FrameStyle): FrameLayout {
@@ -154,14 +190,23 @@ object Processor {
         }
     }
 
-    /** Light leak alone on transparency; composite it with [BlendMode.SCREEN]. */
-    fun leakLayer(width: Int, height: Int, params: EditParams): Bitmap =
-        layer(width, height) { drawLeak(it, width, height, params.leakStyle, params.leakStrength, BlendMode.SRC_OVER) }
+    /** Light leak and burnt film end on transparency; composite it with [BlendMode.SCREEN]. */
+    fun leakLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) {
+        drawLeak(it, width, height, params.leakStyle, params.leakStrength, BlendMode.SRC_OVER)
+        drawBurn(it, width, height, params.burn, params.dustSeed, BlendMode.SRC_OVER)
+    }
 
-    /** Vignette and dust on transparency, composited normally. */
-    fun coverLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) {
-        drawVignette(it, width, height, params.vignette)
-        drawDust(it, width, height, params.dust, params.dustSeed)
+    /** Vignette, old print and dust on transparency, composited normally. */
+    fun coverLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) { drawCover(it, width, height, params) }
+
+    /** Stars for [points] on transparency; composite it with [BlendMode.SCREEN]. */
+    fun sparkleLayer(width: Int, height: Int, points: List<Sparkle.Point>, amount: Float): Bitmap =
+        layer(width, height) { Sparkle.draw(it, width, height, points, amount) }
+
+    private fun drawCover(canvas: Canvas, width: Int, height: Int, params: EditParams) {
+        drawVignette(canvas, width, height, params.vignette)
+        if (params.era == Era.Print) drawOldPrint(canvas, width, height, params.dustSeed)
+        drawDust(canvas, width, height, params.dust, params.dustSeed)
     }
 
     fun stampLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) {
@@ -227,6 +272,74 @@ object Processor {
             blendMode = mode
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+    }
+
+    /** The orange and white burn from the end of a roll. [seed] picks the side it comes from and its shape. */
+    private fun drawBurn(canvas: Canvas, width: Int, height: Int, amount: Float, seed: Int, mode: BlendMode) {
+        if (amount <= 0f) return
+        val random = Random(seed)
+        val side = random.nextInt(3)
+        val waves = List(4) { Triple(1.5f + random.nextFloat() * 6f, 1f + random.nextFloat() * 4f, random.nextFloat() * 6.28f) }
+        val pixels = IntArray(BURN_TILE * BURN_TILE) { index ->
+            val x = index % BURN_TILE / (BURN_TILE - 1f)
+            val y = index / BURN_TILE / (BURN_TILE - 1f)
+            val (along, across) = when (side) {
+                0 -> y to x
+                1 -> x to y
+                else -> 1f - x to y
+            }
+            val wobble = waves.sumOf { (a, b, shift) -> kotlin.math.sin(across * a + along * b + shift).toDouble() }.toFloat() / 4f
+            val heat = ((along - (1f - 0.5f * amount) + wobble * 0.14f) / 0.3f).coerceIn(0f, 1f).let { it * kotlin.math.sqrt(it) }
+            val red = (heat * 1.9f).coerceIn(0f, 1f)
+            val green = (heat * 1.25f - 0.12f).coerceIn(0f, 1f)
+            val blue = (heat * 1.1f - 0.5f).coerceIn(0f, 1f)
+            if (red == 0f) Color.TRANSPARENT else Color.argb((red * 255).toInt(), 255, (green / red * 255).toInt(), (blue / red * 255).toInt())
+        }
+        val tile = Bitmap.createBitmap(pixels, BURN_TILE, BURN_TILE, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = mode }
+        canvas.drawBitmap(tile, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), paint)
+    }
+
+    /** Yellowed paper with some texture and a few creases. */
+    private fun drawOldPrint(canvas: Canvas, width: Int, height: Int, seed: Int) {
+        val random = Random(seed)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val unit = minOf(w, h) / 540f
+        canvas.drawColor(Color.argb(34, 236, 214, 170))
+        val paper = Paint().apply {
+            shader = BitmapShader(noiseTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                setLocalMatrix(Matrix().apply { setScale(unit * 1.6f, unit * 1.6f) })
+            }
+            alpha = 26
+        }
+        canvas.drawRect(0f, 0f, w, h, paper)
+
+        fun line(color: Int, thickness: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = thickness * unit
+            this.color = color
+        }
+        val shadow = line(Color.argb(46, 40, 26, 12), 5f)
+        val crease = line(Color.argb(135, 255, 250, 238), 1.3f)
+        repeat(3) { index ->
+            val upright = index % 2 == 0
+            val start = 0.2f + random.nextFloat() * 0.6f
+            val path = Path()
+            for (step in 0..6) {
+                val along = step / 6f
+                val across = start + (random.nextFloat() - 0.5f) * 0.05f
+                val x = (if (upright) across else along) * w
+                val y = (if (upright) along else across) * h
+                if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            canvas.save()
+            canvas.translate(2.5f * unit, 2.5f * unit)
+            canvas.drawPath(path, shadow)
+            canvas.restore()
+            canvas.drawPath(path, crease)
+        }
     }
 
     private fun drawVignette(canvas: Canvas, width: Int, height: Int, amount: Float) {

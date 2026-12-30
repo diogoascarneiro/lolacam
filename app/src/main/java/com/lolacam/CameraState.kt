@@ -27,6 +27,9 @@ enum class SelfTimer(val seconds: Int) {
     fun next(): SelfTimer = entries[(ordinal + 1) % entries.size]
 }
 
+/** What the panel under the picture shows. */
+enum class ControlPanel(val label: String) { Cameras("Cameras"), Film("Film"), Effects("Effects") }
+
 /** The camera's choices. Held above the screen so they survive a trip to the editor or library. */
 class CameraState(private val settings: AppSettings) {
     var look by mutableStateOf(settings.startingParams().copy(dustSeed = Random.nextInt()))
@@ -35,6 +38,21 @@ class CameraState(private val settings: AppSettings) {
     var levelEnabled by mutableStateOf(false)
     var flash by mutableStateOf(FlashMode.Off)
     var timer by mutableStateOf(SelfTimer.Off)
+    var pair by mutableStateOf(PairMode.Single)
+    var surprise by mutableStateOf(false)
+    var panel by mutableStateOf(ControlPanel.Film)
+    var drawerOpen by mutableStateOf(false)
+    var effectGroup by mutableStateOf(EffectGroup.Cameras)
+
+    /** Opens the drawer on the group that matches the quick row. */
+    fun openDrawer() {
+        effectGroup = when (panel) {
+            ControlPanel.Cameras -> EffectGroup.Cameras
+            ControlPanel.Film -> EffectGroup.Film
+            ControlPanel.Effects -> EffectGroup.Light
+        }
+        drawerOpen = true
+    }
 
     /** New specks for the next shot, so two photos never carry identical dust. */
     fun reshuffleDust() {

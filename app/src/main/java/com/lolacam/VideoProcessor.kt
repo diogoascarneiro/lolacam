@@ -39,12 +39,11 @@ object VideoProcessor {
         val look = withContext(Dispatchers.Default) {
             val layout = videoLayout(width, height, params.frame)
             LookEffect(
-                colorMatrix = params.filter.matrix4x4ColumnMajor(params.filterStrength),
+                params = params,
                 leak = Processor.leakLayer(layout.photoWidth, layout.photoHeight, params),
                 cover = Processor.coverLayer(layout.photoWidth, layout.photoHeight, params),
                 frame = Processor.frameLayer(layout, params),
                 layout = layout,
-                grain = params.grain,
             )
         }
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))

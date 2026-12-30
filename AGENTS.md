@@ -15,11 +15,13 @@ JDK 17 and the Android SDK are needed. `local.properties` (git-ignored) points a
 | Release build | `./gradlew assembleRelease` |
 | Build, start the `lola` emulator, install, open | `run.ps1` |
 
-There are no automated tests and no formatter. Check changes by building and using the app on an emulator or phone.
+`ZoomBoxTest` covers the zoom gestures; run it with `./gradlew connectedDebugAndroidTest` on a device or emulator (it uninstalls the app afterwards).
+Nothing else has automated tests and there is no formatter, so check changes by using the app on an emulator or phone.
 
 ## Rules that keep things working
 
 - **One definition of the look.** `Processor.kt` draws it for saved photos and the live preview. `LookShader.kt` repeats the same maths for video, so change both together.
+- **`Optics.kt` is one shader for three places.** Its core must stay valid as both GLSL and AGSL, so check photo, video and live preview after a change.
 - **The preview canvas has no graphics layer** (`LivePreview.kt`). With one, the blend modes stop mixing with the camera picture.
 - **Video export uses `WORKING_COLOR_SPACE_ORIGINAL`** (`VideoProcessor.kt`). Linear light makes clips much darker than the preview.
 - **Saving goes through `Darkroom.kt`.** Its scope outlives the screens, so a shot is not lost when the user moves on.
@@ -30,6 +32,7 @@ There are no automated tests and no formatter. Check changes by building and usi
 
 - Clear names over comments. Comments explain why, in three lines or fewer.
 - Words on screen are short and plain, in sentence case.
+- Every screen must work in all three themes (one is light). Use the theme colors (`Ground`, `OnGround`, `Accent`...) for screens, and fixed colors only for marks drawn over a picture.
 - Colors come from `Theme.kt`, icons from `Icons.kt`, shared controls from `Ui.kt`.
 
 ## Releasing

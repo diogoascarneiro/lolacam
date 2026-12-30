@@ -11,64 +11,66 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A look the user saved: the effects of an [EditParams], without crop, rotation or date. */
-data class LookPreset(
-    val name: String,
-    val filterName: String,
-    val filterStrength: Float,
-    val grain: Float,
-    val vignette: Float,
-    val dust: Float,
-    val leakStyle: LeakStyle,
-    val leakStrength: Float,
-    val frame: FrameStyle,
-) {
-    fun applyTo(params: EditParams) = params.copy(
-        filter = Filters.byName(filterName),
-        filterStrength = filterStrength,
-        grain = grain,
-        vignette = vignette,
-        dust = dust,
-        leakStyle = leakStyle,
-        leakStrength = leakStrength,
-        frame = frame,
-    )
+class LookPreset(val name: String, private val look: EditParams) {
+    val filterName: String get() = look.filter.name
+    val filterStrength: Float get() = look.filterStrength
 
-    fun toJson() = JSONObject()
-        .put("name", name)
-        .put("filter", filterName)
-        .put("strength", filterStrength.toDouble())
-        .put("grain", grain.toDouble())
-        .put("vignette", vignette.toDouble())
-        .put("dust", dust.toDouble())
-        .put("leak", leakStyle.name)
-        .put("leakStrength", leakStrength.toDouble())
-        .put("frame", frame.name)
+    fun applyTo(params: EditParams) = params.withLookOf(look)
+
+    fun toJson(): JSONObject = look.lookToJson().put("name", name)
 
     companion object {
-        fun from(params: EditParams, name: String) = LookPreset(
-            name = name,
-            filterName = params.filter.name,
-            filterStrength = params.filterStrength,
-            grain = params.grain,
-            vignette = params.vignette,
-            dust = params.dust,
-            leakStyle = params.leakStyle,
-            leakStrength = params.leakStrength,
-            frame = params.frame,
-        )
+        fun from(params: EditParams, name: String) = LookPreset(name, params)
 
-        fun fromJson(json: JSONObject) = LookPreset(
-            name = json.getString("name"),
-            filterName = json.getString("filter"),
-            filterStrength = json.optDouble("strength", 1.0).toFloat(),
-            grain = json.optDouble("grain", 0.3).toFloat(),
-            vignette = json.optDouble("vignette", 0.0).toFloat(),
-            dust = json.optDouble("dust", 0.0).toFloat(),
-            leakStyle = enumOrDefault(json.optString("leak"), LeakStyle.Off),
-            leakStrength = json.optDouble("leakStrength", 0.6).toFloat(),
-            frame = enumOrDefault(json.optString("frame"), FrameStyle.None),
-        )
+        fun fromJson(json: JSONObject) = LookPreset(json.getString("name"), lookFromJson(json))
     }
+}
+
+fun EditParams.lookToJson(): JSONObject = JSONObject()
+    .put("filter", filter.name)
+    .put("strength", filterStrength.toDouble())
+    .put("brightness", brightness.toDouble())
+    .put("contrast", contrast.toDouble())
+    .put("warmth", warmth.toDouble())
+    .put("fade", fade.toDouble())
+    .put("grain", grain.toDouble())
+    .put("vignette", vignette.toDouble())
+    .put("dust", dust.toDouble())
+    .put("leak", leakStyle.name)
+    .put("leakStrength", leakStrength.toDouble())
+    .put("burn", burn.toDouble())
+    .put("halation", halation.toDouble())
+    .put("glow", glow.toDouble())
+    .put("party", party.toDouble())
+    .put("sparkle", sparkle.toDouble())
+    .put("lens", lens.name)
+    .put("era", era.name)
+    .put("frame", frame.name)
+
+/** Anything missing, such as an effect newer than the file, counts as off. */
+fun lookFromJson(json: JSONObject): EditParams {
+    fun number(key: String, default: Double = 0.0) = json.optDouble(key, default).toFloat()
+    return EditParams(
+        filter = Filters.byName(json.optString("filter")),
+        filterStrength = number("strength", 1.0),
+        brightness = number("brightness"),
+        contrast = number("contrast"),
+        warmth = number("warmth"),
+        fade = number("fade"),
+        grain = number("grain", 0.3),
+        vignette = number("vignette"),
+        dust = number("dust"),
+        leakStyle = enumOrDefault(json.optString("leak"), LeakStyle.Off),
+        leakStrength = number("leakStrength", 0.6),
+        burn = number("burn"),
+        halation = number("halation"),
+        glow = number("glow"),
+        party = number("party"),
+        sparkle = number("sparkle"),
+        lens = enumOrDefault(json.optString("lens"), Lens.Normal),
+        era = enumOrDefault(json.optString("era"), Era.Film),
+        frame = enumOrDefault(json.optString("frame"), FrameStyle.None),
+    )
 }
 
 inline fun <reified T : Enum<T>> enumOrDefault(name: String, default: T): T =
@@ -93,6 +95,8 @@ class AppSettings(context: Context) {
     var frameColor by mutableStateOf(enumOrDefault(prefs.getString("frame_color", "").orEmpty(), FrameColor.Cream))
         private set
 
+    var theme by mutableStateOf(enumOrDefault(prefs.getString("theme", "").orEmpty(), AppTheme.Darkroom))
+        private set
     var shutterSound by mutableStateOf(prefs.getBoolean("shutter_sound", true))
         private set
     var shutterVibration by mutableStateOf(prefs.getBoolean("shutter_vibration", true))
@@ -101,6 +105,10 @@ class AppSettings(context: Context) {
         private set
 
     val presets: SnapshotStateList<LookPreset> = mutableStateListOf<LookPreset>().apply { addAll(readPresets()) }
+
+    init {
+        ActiveTheme.current = theme
+    }
 
     val lastFilter: FilmFilter get() = Filters.byName(lastFilterName)
 
@@ -137,6 +145,12 @@ class AppSettings(context: Context) {
     fun updateFrameColor(value: FrameColor) {
         frameColor = value
         prefs.edit().putString("frame_color", value.name).apply()
+    }
+
+    fun updateTheme(value: AppTheme) {
+        theme = value
+        ActiveTheme.current = value
+        prefs.edit().putString("theme", value.name).apply()
     }
 
     fun updateShutterSound(value: Boolean) {

@@ -12,15 +12,14 @@ import androidx.media3.effect.GlEffect
 
 /**
  * The photo look as one GL pass, using the same blend modes as [Processor]:
- * color matrix, Screen leak, vignette and dust on top, Overlay grain, then the frame around the picture.
+ * [Optics] with the film colors, Screen leak, vignette and dust on top, Overlay grain, then the frame around the picture.
  */
 class LookEffect(
-    private val colorMatrix: FloatArray,
+    private val params: EditParams,
     private val leak: Bitmap,
     private val cover: Bitmap,
     private val frame: Bitmap,
     private val layout: FrameLayout,
-    private val grain: Float,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram = LookShaderProgram()
 
@@ -48,7 +47,10 @@ class LookEffect(
                 listOf("uLeak", "uCover", "uFrame", "uNoise").forEachIndexed { index, name ->
                     program.setSamplerTexIdUniform(name, textures[index], index + 1)
                 }
-                program.setFloatsUniform("uColor", colorMatrix)
+                program.setFloatsUniform("uColor", params.colorMatrix().toColumnMajor4x4())
+                val aspect = layout.photoWidth.toFloat() / layout.photoHeight
+                val seconds = (presentationTimeUs % TIME_LOOP_US) / 1_000_000f
+                Optics.uniforms(params, aspect, seconds, program::setFloatUniform)
                 program.setFloatsUniform(
                     "uPhoto",
                     floatArrayOf(
@@ -65,7 +67,7 @@ class LookEffect(
                 )
                 val step = (presentationTimeUs / GRAIN_STEP_US % GRAIN_STEPS).toFloat()
                 program.setFloatsUniform("uNoiseShift", floatArrayOf(step * 0.37f, step * 0.61f))
-                program.setFloatUniform("uGrain", Processor.grainAlpha(grain) / 255f)
+                program.setFloatUniform("uGrain", Processor.grainAlpha(params.grain) / 255f)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 GlUtil.checkGlError()
@@ -86,6 +88,8 @@ class LookEffect(
     }
 
     private companion object {
+        /** Shader numbers lose detail as they grow, so the clock starts over now and then. */
+        const val TIME_LOOP_US = 60_000_000L
         const val GRAIN_STEP_US = 80_000L
         const val GRAIN_STEPS = 4L
 
@@ -103,10 +107,17 @@ class LookEffect(
             precision highp float;
             varying vec2 vUv;
             uniform sampler2D uVideo, uLeak, uCover, uFrame, uNoise;
-            uniform mat4 uColor;
+            ${Optics.UNIFORMS}
             uniform vec4 uPhoto;
             uniform vec2 uNoiseRepeat, uNoiseShift;
             uniform float uGrain;
+
+            vec3 image(vec2 uv) {
+                uv = clamp(uv, 0.0, 1.0);
+                return texture2D(uVideo, vec2(uv.x, 1.0 - uv.y)).rgb;
+            }
+            vec3 small(vec2 uv) { return image(uv); }
+            ${Optics.CORE}
 
             void main() {
                 vec2 top = vec2(vUv.x, 1.0 - vUv.y);
@@ -114,8 +125,7 @@ class LookEffect(
                 vec4 frame = texture2D(uFrame, top);
                 vec3 color = vec3(0.0);
                 if (inPhoto.x >= 0.0 && inPhoto.x <= 1.0 && inPhoto.y >= 0.0 && inPhoto.y <= 1.0) {
-                    vec3 video = texture2D(uVideo, vec2(inPhoto.x, 1.0 - inPhoto.y)).rgb;
-                    color = clamp((uColor * vec4(video, 1.0)).rgb, 0.0, 1.0);
+                    color = optics(inPhoto);
                     vec3 leak = texture2D(uLeak, inPhoto).rgb;
                     color = leak + color - leak * color;
                     vec4 cover = texture2D(uCover, inPhoto);

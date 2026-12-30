@@ -12,8 +12,8 @@
 
 <p align="center">
   <img src="docs/screenshots/camera.jpg" alt="Camera screen" width="24%">
+  <img src="docs/screenshots/effects.jpg" alt="Effect drawer with previews" width="24%">
   <img src="docs/screenshots/editor.jpg" alt="Editor with film choices" width="24%">
-  <img src="docs/screenshots/frame.jpg" alt="Editor with a Polaroid frame" width="24%">
   <img src="docs/screenshots/library.jpg" alt="Library of saved shots" width="24%">
 </p>
 
@@ -36,7 +36,13 @@
 - The clean original is kept, so you can change the look later
 - Crop, rotate and look strength in the editor
 - Import photos from your phone and give them the same looks
+- Twelve ready-made cameras that set film, lens, light and frame in one tap
+- Light and lens effects: halation, film burn, party flash, soft glow, sparkle, fisheye, toy lens and more
+- Double exposure and half frame
+- An effect drawer with a preview of everything, under the live picture
 - Save your favourite mix as your own look
+- Pinch or double tap to zoom into any photo
+- Three themes: Darkroom, Instant and Film box
 
 Shots go to `Pictures/lolacam` and `Movies/lolacam`.
 
@@ -62,4 +68,4 @@ See [AGENTS.md](AGENTS.md) for how the project is laid out and how to work on it
 
 ## Built with
 
-Kotlin, Jetpack Compose, CameraX and Media3. The font is [Hanken Grotesk](licenses/HankenGrotesk-OFL.txt).
+Kotlin, Jetpack Compose, CameraX and Media3. The fonts are Hanken Grotesk, Gabarito and Barlow Condensed, all under the Open Font License (see [licenses](licenses)).

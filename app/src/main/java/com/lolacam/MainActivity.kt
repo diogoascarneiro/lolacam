@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,7 +33,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) Darkroom.finishLeftoverVideos(this)
-        setContent { LolaTheme { Box(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) { App() } } }
+        val settings = AppSettings(this)
+        setContent {
+            val theme = ActiveTheme.current
+            LaunchedEffect(theme) { colorSystemBars(theme) }
+            LolaTheme { Box(Modifier.fillMaxSize().background(Ground).safeDrawingPadding()) { App(settings) } }
+        }
+    }
+
+    /** Android 15 ignores the bar colors and shows the app's own background there instead. */
+    @Suppress("DEPRECATION")
+    private fun colorSystemBars(theme: AppTheme) {
+        window.statusBarColor = theme.ground.toArgb()
+        window.navigationBarColor = theme.ground.toArgb()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = theme.isLight
+            isAppearanceLightNavigationBars = theme.isLight
+        }
     }
 }
 
@@ -38,10 +57,9 @@ class MainActivity : ComponentActivity() {
 private class EditSession(val photo: Bitmap, val params: EditParams, val savedAs: Uri?)
 
 @Composable
-private fun App() {
+private fun App(settings: AppSettings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings = remember { AppSettings(context) }
     val camera = remember { CameraState(settings) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
     var showingSettings by remember { mutableStateOf(false) }

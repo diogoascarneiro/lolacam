@@ -5,13 +5,16 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.media.AudioManager
 import android.media.MediaActionSound
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
@@ -38,6 +41,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +56,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,18 +82,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,12 +116,17 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val LEVEL_TOLERANCE_DEGREES = 1.5f
-private val LANDSCAPE_CONTROLS_WIDTH = 330.dp
+private val LANDSCAPE_CONTROLS_WIDTH = 344.dp
 private const val GRAIN_TICK_MS = 90L
 private const val SHUTTER_BLINK_MS = 90L
 private const val FOCUS_MARK_MS = 3000L
-private const val EFFECT_ON_AMOUNT = 0.5f
 private val BRIGHTNESS_TRACK = 130.dp
+private val PANEL_HEIGHT = 108.dp
+private const val DRAWER_SHARE = 0.54f
+private const val GRAIN_PHASES_PER_LOOP = 600
+private const val SPARKLE_SCAN_WIDTH = 96
+private const val SPARKLE_SCAN_MS = 350L
+private const val PAIR_GUIDE_SIDE = 480
 
 @Composable
 fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -> Unit, onOpenSettings: () -> Unit) {
@@ -129,7 +145,7 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("lolacam needs the camera to shoot photos.", color = Paper)
+            Text("lolacam needs the camera to shoot photos.", color = OnGround)
             TextButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
             // Android stops showing its question after two refusals, so offer the way in by hand.
             if (refused) TextButton(onClick = { openAppSettings(context) }) { Text("Open phone settings") }
@@ -155,6 +171,9 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
     var recording by remember { mutableStateOf<Recording?>(null) }
     var recordedSeconds by remember { mutableIntStateOf(0) }
     var grainPhase by remember { mutableIntStateOf(0) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+    var sparkles by remember { mutableStateOf(emptyList<Sparkle.Point>()) }
+    val liveOptics = remember { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LiveOptics() else null }
     val look = camera.look
     val mode = camera.mode
     val useFrontCamera = camera.useFrontCamera
@@ -162,8 +181,9 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
     val displayRotation by rememberDisplayRotation()
     val roll by rememberRollDegrees(camera.levelEnabled, displayRotation)
     val filmSample = ImageBitmap.imageResource(R.drawable.film_sample)
-    val lastShot by produceState<SavedMedia?>(null, Darkroom.revision) {
-        value = withContext(Dispatchers.IO) { Storage.listSaved(context).firstOrNull() }
+    val theme = ActiveTheme.current
+    val shots by produceState(emptyList<SavedMedia>(), Darkroom.revision) {
+        value = withContext(Dispatchers.IO) { Storage.listSaved(context) }
     }
 
     val previewView = remember {
@@ -224,15 +244,32 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
             ?.cameraControl?.enableTorch(mode == CaptureMode.Video && camera.flash == FlashMode.On)
     }
 
-    LaunchedEffect(look.filter, look.filterStrength, showOriginal) {
-        val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(look.filter.matrix(look.filterStrength)) }
-        previewView.setLayerType(View.LAYER_TYPE_HARDWARE, if (showOriginal) null else paint)
+    val movingEra = look.era == Era.Tape || look.era == Era.Digicam
+    LaunchedEffect(look, showOriginal, previewSize, if (movingEra) grainPhase else 0) {
+        val useOptics = look.needsOptics && !showOriginal && liveOptics != null && previewSize != IntSize.Zero
+        val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(look.colorMatrix()) }
+        previewView.setLayerType(View.LAYER_TYPE_HARDWARE, if (showOriginal || useOptics) null else paint)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val seconds = grainPhase % GRAIN_PHASES_PER_LOOP * GRAIN_TICK_MS / 1000f
+            previewView.setRenderEffect(
+                if (useOptics) liveOptics?.effect(look, previewSize.width, previewSize.height, seconds) else null,
+            )
+        }
+    }
+
+    LaunchedEffect(look.sparkle > 0f, mode) {
+        while (look.sparkle > 0f && mode == CaptureMode.Photo) {
+            val glimpse = (previewView.getChildAt(0) as? TextureView)?.takeIf { it.isAvailable }?.getBitmap(SPARKLE_SCAN_WIDTH, SPARKLE_SCAN_WIDTH * 4 / 3)
+            if (glimpse != null) sparkles = withContext(Dispatchers.Default) { Sparkle.find(glimpse) }
+            delay(SPARKLE_SCAN_MS)
+        }
     }
 
     LaunchedEffect(look.filter) { settings.rememberFilter(look.filter) }
 
-    LaunchedEffect(look.grain > 0f) {
-        while (look.grain > 0f) {
+    val movingPicture = look.grain > 0f || movingEra
+    LaunchedEffect(movingPicture) {
+        while (movingPicture) {
             delay(GRAIN_TICK_MS)
             grainPhase++
         }
@@ -267,12 +304,18 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
         }
     }
 
-    fun shotParams() = camera.look.copy(takenAt = System.currentTimeMillis())
+    fun shotParams() = camera.look.copy(takenAt = System.currentTimeMillis()).let { if (camera.surprise) it.surprised() else it }
+
+    fun changePair(pair: PairMode) {
+        if (pair != camera.pair) Darkroom.saveLoneShot(context, shotParams())
+        camera.pair = pair
+    }
 
     fun takePhoto() {
         if (!Darkroom.canTakePhoto || device == null) return
         val params = shotParams()
         val mirror = useFrontCamera && hasFrontCamera
+        val pair = camera.pair
         camera.reshuffleDust()
         if (settings.shutterVibration) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         blink = settings.shutterBlink
@@ -280,7 +323,10 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
         imageCapture.takePicture(
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) = Darkroom.developPhoto(context, image, mirror, params)
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    if (pair == PairMode.Single) Darkroom.developPhoto(context, image, mirror, params)
+                    else Darkroom.addToPair(context, image, mirror, pair, params)
+                }
 
                 override fun onError(exception: ImageCaptureException) {
                     Log.e("lolacam", "Capture failed", exception)
@@ -344,6 +390,7 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
     fun switchMode(target: CaptureMode) {
         if (recording != null || target == mode) return
         cancelCountdown()
+        if (target == CaptureMode.Video) Darkroom.saveLoneShot(context, shotParams())
         camera.mode = target
         if (target == CaptureMode.Video && camera.flash == FlashMode.Auto) camera.flash = FlashMode.Off
         if (target == CaptureMode.Video && !context.isGranted(Manifest.permission.RECORD_AUDIO)) {
@@ -395,6 +442,12 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
                 active = seconds > 0,
                 badge = if (seconds > 0) "${seconds}s" else null,
             ) { camera.timer = camera.timer.next() }
+            if (mode == CaptureMode.Photo) {
+                IconAction(LolaIcons.Pair, camera.pair.label, active = camera.pair != PairMode.Single, badge = camera.pair.badge) {
+                    changePair(camera.pair.next())
+                }
+            }
+            if (theme == AppTheme.FilmBox) ShotCounter(shots.size)
             IconAction(LolaIcons.Grid, "Grid", active = settings.showGrid) { settings.updateShowGrid(!settings.showGrid) }
             IconAction(LolaIcons.Level, "Level", active = camera.levelEnabled) { camera.levelEnabled = !camera.levelEnabled }
             IconAction(LolaIcons.Settings, "Settings", onClick = onOpenSettings)
@@ -405,22 +458,25 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
         Box(modifier, contentAlignment = Alignment.Center) {
             val shownLook = when {
                 showOriginal -> look.withoutLook()
-                mode == CaptureMode.Video -> look.copy(stamp = false)
+                mode == CaptureMode.Video -> look.copy(stamp = false, sparkle = 0f)
                 else -> look
             }
             LivePreview(
                 look = shownLook,
                 landscape = landscape,
                 grainPhase = grainPhase,
+                sparkles = sparkles,
                 modifier = Modifier.fillMaxSize(),
+                bezel = if (theme == AppTheme.Instant) 9.dp else 0.dp,
                 camera = {
                     AndroidView(
                         // The same view moves between the portrait and landscape layouts.
                         factory = { previewView.also { (it.parent as? ViewGroup)?.removeView(it) } },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().onSizeChanged { previewSize = it },
                     )
                 },
                 guides = {
+                    if (mode == CaptureMode.Photo) PairGuide(camera.pair, Darkroom.firstOfPair)
                     if (settings.showGrid) GridOverlay()
                     if (camera.levelEnabled) LevelOverlay(roll)
                     focusMark?.let { FocusMark(it) }
@@ -460,6 +516,10 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (showOriginal) PreviewLabel("Original")
+                if (mode == CaptureMode.Photo && camera.pair != PairMode.Single) {
+                    PreviewLabel("${camera.pair.label}: shot ${if (Darkroom.firstOfPair == null) 1 else 2} of 2")
+                }
+                if (look.needsOptics && !Optics.canPreviewLive) PreviewLabel("Some effects show after the shot")
                 if (recording != null) PreviewLabel("%d:%02d".format(recordedSeconds / 60, recordedSeconds % 60), dot = true)
                 Darkroom.videoProgress?.let { PreviewLabel("Developing video ${(it * 100).toInt()}%") }
             }
@@ -467,65 +527,117 @@ fun CameraScreen(settings: AppSettings, camera: CameraState, onOpenLibrary: () -
         }
     }
 
+    val shutterButton: @Composable () -> Unit = {
+        ShutterButton(mode, isRecording = recording != null, ready = device != null && Darkroom.canTakePhoto) { onShutter() }
+    }
+
+    val drawer: @Composable (Modifier) -> Unit = { modifier ->
+        EffectDrawer(filmSample, camera, settings.presets, onPair = { changePair(it) }, modifier, shutterButton)
+    }
+
     val controls: @Composable ColumnScope.() -> Unit = {
-        FilmStrip(
-            sample = filmSample,
-            selected = look.filter,
-            presets = settings.presets,
-            onFilm = { camera.look = look.copy(filter = it) },
-            onPreset = { camera.look = it.applyTo(look) },
-            onSaveLook = { savingLook = true },
-        )
-        EffectSwitches(look, settings, canStamp = mode == CaptureMode.Photo) { camera.look = it }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            TextSwitch(ControlPanel.entries, camera.panel, { it.label }) { camera.panel = it }
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
+                    .size(48.dp, 34.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { camera.openDrawer() }
+                    .semantics { contentDescription = "All effects" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(LolaIcons.Up, contentDescription = null, tint = Accent) }
+        }
+        Box(Modifier.fillMaxWidth().height(PANEL_HEIGHT), contentAlignment = Alignment.Center) {
+            when (camera.panel) {
+                ControlPanel.Cameras -> CameraStrip(
+                    sample = filmSample,
+                    isChosen = { it.applyTo(look) == look && it.pair == camera.pair },
+                    onPick = {
+                        changePair(it.pair)
+                        camera.look = it.applyTo(look)
+                    },
+                )
+                ControlPanel.Film -> FilmStrip(
+                    sample = filmSample,
+                    selected = look.filter,
+                    presets = settings.presets,
+                    onFilm = { camera.look = look.copy(filter = it) },
+                    onPreset = { camera.look = it.applyTo(look) },
+                    onSaveLook = { savingLook = true },
+                )
+                ControlPanel.Effects -> EffectSwitches(
+                    look = look,
+                    settings = settings,
+                    isPhoto = mode == CaptureMode.Photo,
+                    surprise = camera.surprise,
+                    onSurprise = { camera.surprise = !camera.surprise },
+                    onChange = { camera.look = it },
+                )
+            }
+        }
         TextSwitch(CaptureMode.entries, mode, { it.label }) { switchMode(it) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
                         .size(52.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .then(theme.lastShotEdge())
+                        .clip(theme.lastShotShape())
                         .background(Panel)
                         .clickable(role = Role.Button, onClick = onOpenLibrary)
                         .semantics { contentDescription = "Open library" },
-                ) { lastShot?.let { Thumbnail(it, Modifier.fillMaxSize(), showDuration = false) } }
+                ) { shots.firstOrNull()?.let { Thumbnail(it, Modifier.fillMaxSize(), showDuration = false) } }
             }
-            ShutterButton(mode, isRecording = recording != null, ready = device != null && Darkroom.canTakePhoto) { onShutter() }
+            shutterButton()
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 if (hasFrontCamera) {
                     Box(
                         Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(Panel)
+                            .background(if (theme == AppTheme.Instant) InstantBlue else Panel)
                             .clickable(role = Role.Button) { flip() },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(LolaIcons.Flip, contentDescription = "Switch camera", tint = Paper) }
+                    ) {
+                        Icon(LolaIcons.Flip, contentDescription = "Switch camera", tint = if (theme == AppTheme.Instant) Color.White else OnGround)
+                    }
                 }
             }
         }
     }
 
+    val bodyTexture = if (theme == AppTheme.FilmBox) Modifier.leather() else Modifier
     if (landscape) {
         Row(Modifier.fillMaxSize()) {
             viewport(Modifier.weight(1f).fillMaxHeight())
-            Column(
-                Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceEvenly,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                topActions()
-                controls()
+            if (camera.drawerOpen) {
+                drawer(Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight())
+            } else {
+                Column(
+                    Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight().then(bodyTexture),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    topActions()
+                    controls()
+                }
             }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
-            topActions()
+            if (!camera.drawerOpen) topActions()
             viewport(Modifier.fillMaxWidth().weight(1f))
-            Column(
-                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                content = controls,
-            )
+            if (camera.drawerOpen) {
+                drawer(Modifier.fillMaxWidth().fillMaxHeight(DRAWER_SHARE))
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().then(bodyTexture).padding(top = 6.dp, bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    content = controls,
+                )
+            }
         }
     }
 
@@ -561,28 +673,67 @@ private fun VideoRecordEvent.Finalize.hasPlayableFile(file: File): Boolean = whe
     else -> file.length() > 0
 }
 
+private class EffectSwitch(val icon: ImageVector, val label: String, val on: Boolean, val onClick: () -> Unit)
+
+/** All effects in two even rows, so nothing hides off the side of the screen. */
 @Composable
-private fun EffectSwitches(look: EditParams, settings: AppSettings, canStamp: Boolean, onChange: (EditParams) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-        val cell = Modifier.weight(1f)
-        IconTab(LolaIcons.Grain, "Grain", look.grain > 0f, cell) {
-            onChange(look.copy(grain = if (look.grain > 0f) 0f else settings.defaultGrain.takeIf { it > 0f } ?: 0.3f))
+private fun EffectSwitches(
+    look: EditParams,
+    settings: AppSettings,
+    isPhoto: Boolean,
+    surprise: Boolean,
+    onSurprise: () -> Unit,
+    onChange: (EditParams) -> Unit,
+) {
+    fun flipped(amount: Float, on: Float) = if (amount > 0f) 0f else on
+    val leaking = look.leakStyle != LeakStyle.Off
+    val framed = look.frame != FrameStyle.None
+    val switches = listOfNotNull(
+        EffectSwitch(LolaIcons.Grain, "Grain", look.grain > 0f) {
+            onChange(look.copy(grain = flipped(look.grain, settings.defaultGrain.takeIf { it > 0f } ?: 0.3f)))
+        },
+        EffectSwitch(LolaIcons.Vignette, "Vignette", look.vignette > 0f) {
+            onChange(look.copy(vignette = flipped(look.vignette, settings.defaultVignette.takeIf { it > 0f } ?: MEDIUM_EFFECT)))
+        },
+        EffectSwitch(LolaIcons.Dust, "Dust", look.dust > 0f) { onChange(look.copy(dust = flipped(look.dust, MEDIUM_EFFECT))) },
+        EffectSwitch(LolaIcons.Leak, if (leaking) look.leakStyle.label else "Leak", leaking) { onChange(look.copy(leakStyle = look.leakStyle.next())) },
+        EffectSwitch(LolaIcons.Burn, "Burn", look.burn > 0f) { onChange(look.copy(burn = flipped(look.burn, STRONG_EFFECT))) },
+        EffectSwitch(LolaIcons.Halation, "Halation", look.halation > 0f) { onChange(look.copy(halation = flipped(look.halation, STRONG_EFFECT))) },
+        EffectSwitch(LolaIcons.Glow, "Glow", look.glow > 0f) { onChange(look.copy(glow = flipped(look.glow, STRONG_EFFECT))) },
+        EffectSwitch(LolaIcons.Party, "Party", look.party > 0f) { onChange(look.copy(party = flipped(look.party, STRONG_EFFECT))) },
+        EffectSwitch(LolaIcons.Sparkle, "Sparkle", look.sparkle > 0f) { onChange(look.copy(sparkle = flipped(look.sparkle, STRONG_EFFECT))) }
+            .takeIf { isPhoto },
+        EffectSwitch(LolaIcons.Lens, if (look.lens == Lens.Normal) "Lens" else look.lens.label, look.lens != Lens.Normal) {
+            onChange(look.copy(lens = look.lens.next()))
+        },
+        EffectSwitch(LolaIcons.Era, if (look.era == Era.Film) "Era" else look.era.label, look.era != Era.Film) { onChange(look.copy(era = look.era.next())) },
+        EffectSwitch(LolaIcons.Frame, if (framed) look.frame.label else "Frame", framed) { onChange(look.copy(frame = look.frame.next())) },
+        EffectSwitch(LolaIcons.Date, "Date", look.stamp) { onChange(look.copy(stamp = !look.stamp)) }.takeIf { isPhoto },
+        EffectSwitch(LolaIcons.Surprise, "Surprise", surprise, onSurprise),
+    )
+    Column {
+        switches.chunked((switches.size + 1) / 2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                row.forEach { IconTab(it.icon, it.label, it.on, Modifier.weight(1f), it.onClick) }
+            }
         }
-        IconTab(LolaIcons.Vignette, "Vignette", look.vignette > 0f, cell) {
-            onChange(look.copy(vignette = if (look.vignette > 0f) 0f else settings.defaultVignette.takeIf { it > 0f } ?: EFFECT_ON_AMOUNT))
+    }
+}
+
+/** Helps line up the second shot: a faint first picture for double exposure, the kept strip for half frame. */
+@Composable
+private fun PairGuide(pair: PairMode, first: Bitmap?) {
+    when (pair) {
+        PairMode.Single -> Unit
+        PairMode.Double -> if (first != null) {
+            val faint = remember(first) { first.shrunk(PAIR_GUIDE_SIDE).asImageBitmap() }
+            Image(faint, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.4f, modifier = Modifier.fillMaxSize())
         }
-        IconTab(LolaIcons.Dust, "Dust", look.dust > 0f, cell) {
-            onChange(look.copy(dust = if (look.dust > 0f) 0f else EFFECT_ON_AMOUNT))
+        PairMode.Half -> Canvas(Modifier.fillMaxSize()) {
+            val edge = size.width / 4f
+            drawRect(Color.Black.copy(alpha = 0.6f), size = Size(edge, size.height))
+            drawRect(Color.Black.copy(alpha = 0.6f), topLeft = Offset(size.width - edge, 0f), size = Size(edge, size.height))
         }
-        val leaking = look.leakStyle != LeakStyle.Off
-        IconTab(LolaIcons.Leak, if (leaking) look.leakStyle.label else "Leak", leaking, cell) {
-            onChange(look.copy(leakStyle = look.leakStyle.next()))
-        }
-        val framed = look.frame != FrameStyle.None
-        IconTab(LolaIcons.Frame, if (framed) look.frame.label else "Frame", framed, cell) {
-            onChange(look.copy(frame = look.frame.next()))
-        }
-        if (canStamp) IconTab(LolaIcons.Date, "Date", look.stamp, cell) { onChange(look.copy(stamp = !look.stamp)) }
     }
 }
 
@@ -601,17 +752,21 @@ private fun ShutterButton(mode: CaptureMode, isRecording: Boolean, ready: Boolea
         Modifier
             .size(70.dp)
             .alpha(if (ready || isRecording) 1f else 0.5f)
-            .border(3.dp, Paper, CircleShape)
+            .border(3.dp, if (ActiveTheme.current == AppTheme.Instant) Panel else OnGround, CircleShape)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(if (isRecording) 28.dp else 56.dp)
-                .background(if (mode == CaptureMode.Video) RecordRed else Paper, if (isRecording) RoundedCornerShape(6.dp) else CircleShape),
-        )
+        if (ActiveTheme.current == AppTheme.Instant) {
+            InstantShutter(mode, isRecording)
+        } else {
+            Box(
+                Modifier
+                    .size(if (isRecording) 28.dp else 56.dp)
+                    .background(if (mode == CaptureMode.Video) RecordRed else OnGround, if (isRecording) RoundedCornerShape(6.dp) else CircleShape),
+            )
+        }
     }
 }
 
@@ -628,14 +783,14 @@ private fun ZoomSwitch(state: ZoomState, modifier: Modifier, onZoom: (Float) -> 
                 Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (chosen) Paper else Color.Transparent)
+                    .background(if (chosen) Color.White else Color.Transparent)
                     .clickable(role = Role.Button) { onZoom(step) }
                     .semantics { contentDescription = "Zoom ${zoomText(step)}" },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (chosen) "${zoomText(state.zoomRatio)}×" else zoomText(step),
-                    color = if (chosen) Ink else Color.White,
+                    color = if (chosen) Color.Black else Color.White,
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -663,11 +818,11 @@ private fun BrightnessSlider(value: Int, range: IntRange, modifier: Modifier, on
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(LolaIcons.Sun, contentDescription = "Brightness", tint = Amber)
+        Icon(LolaIcons.Sun, contentDescription = "Brightness", tint = FocusAmber)
         Canvas(Modifier.size(24.dp, BRIGHTNESS_TRACK)) {
             val y = size.height * (range.last - value) / (range.last - range.first)
             drawLine(Color.White.copy(alpha = 0.5f), Offset(center.x, 0f), Offset(center.x, size.height), strokeWidth = 2.dp.toPx())
-            drawCircle(Paper, radius = 9.dp.toPx(), center = Offset(center.x, y))
+            drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(center.x, y))
         }
     }
 }
@@ -689,7 +844,7 @@ private fun PreviewLabel(text: String, dot: Boolean = false) {
 @Composable
 private fun FocusMark(position: Offset) {
     Canvas(Modifier.fillMaxSize()) {
-        drawCircle(Amber, radius = 30.dp.toPx(), center = position, style = Stroke(width = 1.5.dp.toPx()))
+        drawCircle(FocusAmber, radius = 30.dp.toPx(), center = position, style = Stroke(width = 1.5.dp.toPx()))
     }
 }
 
@@ -709,7 +864,7 @@ private fun GridOverlay() {
 @Composable
 private fun LevelOverlay(rollDegrees: Float) {
     val isLevel = abs(rollDegrees) < LEVEL_TOLERANCE_DEGREES
-    val color = if (isLevel) LevelGreen else Amber
+    val color = if (isLevel) LevelGreen else FocusAmber
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             val centerY = size.height / 2f

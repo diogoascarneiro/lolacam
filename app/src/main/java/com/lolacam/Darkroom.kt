@@ -44,17 +44,50 @@ object Darkroom {
     }
 
     fun developPhoto(context: Context, image: ImageProxy, mirror: Boolean, params: EditParams) {
+        develop(context) {
+            val shot = image.use { it.toBitmap().upright(it.imageInfo.rotationDegrees, mirror) }
+            onePhotoAtATime.withLock { savePhoto(it, shot, params, existing = null) != null }
+        }
+    }
+
+    /** The first half of a double exposure or half frame, waiting for the second. */
+    var firstOfPair by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** Keeps the first shot, then joins the second one to it and saves them as a single photo. */
+    fun addToPair(context: Context, image: ImageProxy, mirror: Boolean, mode: PairMode, params: EditParams) {
+        develop(context) {
+            val shot = image.use { it.toBitmap().upright(it.imageInfo.rotationDegrees, mirror) }
+            onePhotoAtATime.withLock {
+                val first = firstOfPair
+                if (first == null) {
+                    firstOfPair = shot
+                    true
+                } else {
+                    val saved = savePhoto(it, PairedShots.combine(first, shot, mode), params, existing = null) != null
+                    if (saved) firstOfPair = null
+                    saved
+                }
+            }
+        }
+    }
+
+    /** The user changed their mind about a second shot, so the first one is saved by itself. */
+    fun saveLoneShot(context: Context, params: EditParams) {
+        val shot = firstOfPair ?: return
+        firstOfPair = null
+        develop(context) { onePhotoAtATime.withLock { savePhoto(it, shot, params, existing = null) != null } }
+    }
+
+    private fun develop(context: Context, work: suspend (Context) -> Boolean) {
         val app = context.applicationContext
         photosInProgress++
         scope.launch {
-            val saved = runCatching {
-                withContext(Dispatchers.Default) {
-                    val shot = image.use { it.toBitmap().upright(it.imageInfo.rotationDegrees, mirror) }
-                    onePhotoAtATime.withLock { savePhoto(app, shot, params, existing = null) }
-                }
-            }.onFailure { Log.e("lolacam", "Photo save failed", it) }.getOrNull()
+            val done = runCatching { withContext(Dispatchers.Default) { work(app) } }
+                .onFailure { Log.e("lolacam", "Photo save failed", it) }
+                .getOrDefault(false)
             photosInProgress--
-            if (saved == null) Toast.makeText(app, "Could not save the photo", Toast.LENGTH_LONG).show()
+            if (!done) Toast.makeText(app, "Could not save the photo", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -86,7 +119,7 @@ object Darkroom {
     fun developVideo(context: Context, raw: File, params: EditParams) {
         val app = context.applicationContext
         videoProgress = 0f
-        scope.launch { develop(app, raw, params) }
+        scope.launch { finishVideo(app, raw, params) }
     }
 
     /** Finishes clips from a run that Android or the user closed before they were saved. */
@@ -105,7 +138,7 @@ object Darkroom {
                     discardRecording(raw)
                 } else {
                     videoProgress = 0f
-                    develop(app, raw, params)
+                    finishVideo(app, raw, params)
                 }
             }
         }
@@ -115,7 +148,7 @@ object Darkroom {
 
     private fun lookFile(raw: File) = File(raw.path + ".json")
 
-    private suspend fun develop(app: Context, raw: File, params: EditParams) {
+    private suspend fun finishVideo(app: Context, raw: File, params: EditParams) {
         val rendered = runCatching { VideoProcessor.render(app, raw, params) { videoProgress = it } }
             .onFailure { Log.e("lolacam", "Video render failed", it) }
             .getOrNull()

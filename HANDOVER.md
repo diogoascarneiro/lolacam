@@ -25,6 +25,11 @@ Tested on the `lola` emulator (Android 15) on 30 Dec 2026 (debug build). **Nothi
 | Level line in portrait and landscape | Works with the emulated sensor |
 | Remember last filter, keep toggles between shots, press-and-hold compare (camera) | Works |
 | Saved looks (save from camera, listed in Settings) | Works. Applying and deleting a look not tried |
+| Themes: Instant and Film box on camera, editor, library, settings and in landscape | Works |
+| Zoom in the library and editor: pinch, drag, double tap | Works. Pinch, drag and double tap pass in `ZoomBoxTest`; double tap was also checked in both screens. Not for videos |
+| Light, lens and era effects in the live preview | Work. Fisheye, toy lens and tape were also saved as photos |
+| Double exposure, half frame, cameras, Surprise me, Adjust sliders | Work |
+| Effect drawer: all groups, strength slider, shooting with it open, themes, landscape | Works |
 | Settings screen | Opens and shows values. Changing each setting not tried |
 | Front camera photo | Works |
 | Compare in the editor, Shuffle dust, shutter sound and vibration | Not tried |
@@ -33,7 +38,7 @@ The new film stocks and effect strengths are still guesses that need tuning by e
 
 ## Releases
 
-0.1 is on [GitHub Releases](https://github.com/diogoascarneiro/lolacam/releases) as a signed release APK. Its photo and video capture were checked on the emulator.
+0.2 is on [GitHub Releases](https://github.com/diogoascarneiro/lolacam/releases) as a signed release APK. On the emulator it was installed over 0.1, and its photo and video capture were checked.
 
 The signing key is `android-dev\keys\lolacam-release.jks` in the user folder, outside the repo, with its password in `lolacam-release.properties` next to it.
 **Back up both.** Without them, a new version cannot be installed over an old one.
@@ -41,7 +46,10 @@ A debug build uses a different key, so switching between debug and release on a 
 
 ## How the look is drawn
 
-`Processor.kt` is the single definition: color matrix, leak (Screen), vignette and dust, grain (Overlay), date stamp, frame.
+`Processor.kt` is the single definition: `Optics` or plain film colors, sparkle, leak and burn (Screen), vignette, old print and dust, grain (Overlay), date stamp, frame.
+
+`Optics.kt` holds one shader for everything that bends, blurs or relights the picture. The same source runs on saved photos (off-screen GL), video (inside `LookShader.kt`) and the live preview (AGSL).
+Android 12 and older cannot run it live, so there these effects only show after the shot.
 
 - **Saved photo:** `Processor.render` draws those in order onto the bitmap.
 - **Live preview:** `LivePreview.kt` draws the same layers with the same blend modes over the camera view. The canvas must not get its own graphics layer, or the blend modes stop mixing with the camera pixels.
@@ -63,7 +71,7 @@ Media3 works in linear light by default, which made clips much darker than the p
 - The level line's tilt direction is not verified on a real device. If it leans the wrong way, flip the sign in `CameraScreen.kt`.
 - The icon is a raster image at one size (432px). It has no themed (monochrome) version.
 - The library only lists files lolacam saved itself. After a reinstall, older shots show up only in the phone's gallery app.
-- Video is processed after recording, so a long clip means a wait.
+- Video is processed after recording, so a long clip means a wait. Soft glow, halation and the toy lens are the slowest: about 6 seconds per second of video on the emulator, not measured on a phone.
 - The activity handles rotation itself. Other system changes (such as font size) still restart it and drop an open edit.
 - The emulator camera takes a few seconds to bind. A shutter tap before that shows "Not bound to a valid Camera".
 
@@ -105,8 +113,15 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 | `Rotation.kt` | Display rotation and orientation helpers |
 | `LevelSensor.kt` | Accelerometer roll angle, only listens while the level is on |
 | `Storage.kt` | Save, list and delete in MediaStore, decode picked photos, read EXIF date |
-| `Ui.kt` | Shared film strip, icon buttons, chips, slider, top bar, dialogs |
-| `Theme.kt` | Neutral dark colors with amber, and the Hanken Grotesk font (license in `licenses/`) |
+| `Ui.kt` | Shared icon buttons, chips, slider, top bar, dialogs |
+| `Theme.kt` | The three themes: colors and fonts (licenses in `licenses/`) |
+| `CameraParts.kt` | Theme-specific camera parts: red shutter, shot counter, leather |
+| `FilmStrip.kt` | The film row: thumbnails, instant prints or film box cards, depending on the theme |
+| `EffectDrawer.kt` | The drawer with every camera, film and effect as a preview. Add new effects to its list |
+| `Optics.kt` | The shared shader: lens, halation, glow, party flash, digicam and tape |
+| `Sparkle.kt` | Finds bright points and draws stars on them. Photos only |
+| `FilmCameras.kt` | The ready-made cameras, Surprise me, and joining two shots into one |
+| `ZoomBox.kt` | Pinch, drag and double tap zoom for any picture |
 | `res/drawable-nodpi/film_sample.jpg` | The photo of Lola shown in each film thumbnail |
 | `app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png` | App icon: Lola in an instant photo, on `lola_icon_background` |
 

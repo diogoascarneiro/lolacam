@@ -31,6 +31,10 @@ object Originals {
         }.getOrNull()
     }
 
+    /** The film a saved shot was taken with, or null when that is not known. */
+    fun filmName(context: Context, shot: Uri): String? =
+        runCatching { JSONObject(paramsFile(context, shot).readText()).getString("filter") }.getOrNull()
+
     fun delete(context: Context, shot: Uri) {
         pictureFile(context, shot).delete()
         paramsFile(context, shot).delete()
@@ -41,7 +45,7 @@ object Originals {
     private fun paramsFile(context: Context, shot: Uri) = File(folder(context), "${ContentUris.parseId(shot)}.json")
 }
 
-fun EditParams.toJson(): JSONObject = LookPreset.from(this, name = "").toJson()
+fun EditParams.toJson(): JSONObject = lookToJson()
     .put("frameColor", frameColor.name)
     .put("dustSeed", dustSeed)
     .put("stamp", stamp)
@@ -50,7 +54,7 @@ fun EditParams.toJson(): JSONObject = LookPreset.from(this, name = "").toJson()
     .put("crop", crop.name)
     .put("rotation", rotationQuarterTurns)
 
-fun editParamsFromJson(json: JSONObject): EditParams = LookPreset.fromJson(json).applyTo(EditParams()).copy(
+fun editParamsFromJson(json: JSONObject): EditParams = lookFromJson(json).copy(
     frameColor = enumOrDefault(json.optString("frameColor"), FrameColor.Cream),
     dustSeed = json.optInt("dustSeed", 1),
     stamp = json.optBoolean("stamp"),

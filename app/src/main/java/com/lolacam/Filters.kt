@@ -31,20 +31,39 @@ class FilmFilter(
         val blended = FloatArray(20) { identity[it] + (full.array[it] - identity[it]) * strength }
         return ColorMatrix(blended)
     }
+}
 
-    /** Same color math as [matrix], as a 4x4 matrix for GL shaders: the offset rides in the alpha column. */
-    fun matrix4x4ColumnMajor(strength: Float): FloatArray {
-        val m = matrix(strength).array
-        val rowMajor = floatArrayOf(
-            m[0], m[1], m[2], m[4] / 255f,
-            m[5], m[6], m[7], m[9] / 255f,
-            m[10], m[11], m[12], m[14] / 255f,
-            0f, 0f, 0f, 1f,
-        )
-        val columnMajor = FloatArray(16)
-        for (row in 0 until 4) for (col in 0 until 4) columnMajor[col * 4 + row] = rowMajor[row * 4 + col]
-        return columnMajor
-    }
+/** Same color math for GL shaders: the offset rides in the alpha column. */
+fun ColorMatrix.toColumnMajor4x4(): FloatArray {
+    val m = array
+    val rowMajor = floatArrayOf(
+        m[0], m[1], m[2], m[4] / 255f,
+        m[5], m[6], m[7], m[9] / 255f,
+        m[10], m[11], m[12], m[14] / 255f,
+        0f, 0f, 0f, 1f,
+    )
+    val columnMajor = FloatArray(16)
+    for (row in 0 until 4) for (col in 0 until 4) columnMajor[col * 4 + row] = rowMajor[row * 4 + col]
+    return columnMajor
+}
+
+/** The film's colors with the brightness, contrast, warmth and fade sliders on top. */
+fun EditParams.colorMatrix(): ColorMatrix {
+    val colors = filter.matrix(filterStrength)
+    if (brightness == 0f && contrast == 0f && warmth == 0f && fade == 0f) return colors
+    val gain = (1f + contrast * 0.5f) * (1f - fade * 0.25f)
+    val offset = 128f * (1f - (1f + contrast * 0.5f)) * (1f - fade * 0.25f) + brightness * 70f + fade * 45f
+    colors.postConcat(
+        ColorMatrix(
+            floatArrayOf(
+                gain * (1f + warmth * 0.15f), 0f, 0f, 0f, offset,
+                0f, gain, 0f, 0f, offset,
+                0f, 0f, gain * (1f - warmth * 0.15f), 0f, offset,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        ),
+    )
+    return colors
 }
 
 object Filters {
