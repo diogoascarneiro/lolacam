@@ -8,6 +8,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.DefaultVideoFrameProcessor
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.TextureOverlay
@@ -61,7 +62,12 @@ object VideoProcessor {
 
     private suspend fun export(context: Context, item: EditedMediaItem, output: File): File =
         suspendCancellableCoroutine { continuation ->
+            // The film matrices are tuned on gamma-encoded pixels, like photos. Linear light crushes the shadows.
+            val frameProcessor = DefaultVideoFrameProcessor.Factory.Builder()
+                .setSdrWorkingColorSpace(DefaultVideoFrameProcessor.WORKING_COLOR_SPACE_ORIGINAL)
+                .build()
             val transformer = Transformer.Builder(context)
+                .setVideoFrameProcessorFactory(frameProcessor)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .addListener(
                     object : Transformer.Listener {

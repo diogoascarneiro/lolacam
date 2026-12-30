@@ -156,7 +156,7 @@ object Processor {
         )
         return Paint().apply {
             this.shader = shader
-            alpha = (amount * 255 * 0.8f).toInt().coerceIn(0, 255)
+            alpha = (amount * 255 * 0.3f).toInt().coerceIn(0, 255)
         }
     }
 

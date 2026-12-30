@@ -7,27 +7,22 @@ Stack: Kotlin, Jetpack Compose, CameraX, Media3 Transformer (video export), min 
 
 ## Status
 
-All the features from the old "planned" list are now written and the app **compiles** (`assembleDebug` passes).
-**None of the new code has been run on a device or emulator.** The dev PC had no hardware virtualization when this was written, so everything below marked "new" needs a first test on a real phone.
+Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tried on a real phone yet.**
 
-| Area | Status |
+| Area | Status on the emulator |
 |---|---|
-| Rear camera with live film filter | Worked before this round |
-| Rule-of-thirds grid, tilt level | Worked / level toggle never tested on a device |
-| Editor: filter intensity, grain, leak, Polaroid and 35mm frames, crop, rotate, gallery import | Built earlier, never verified |
-| Save to `Pictures/lolacam` | Worked before this round |
-| Remember last filter (and grid setting) | New, untested |
-| 16 film stocks (added Ektar, Velvia, Kodachrome, 800T, Lomo, Cross, Instant, Sepia, Tri-X, HP5) | New, untested; the numbers are guesses and need tuning by eye |
-| Vignette: toggle on camera, slider in editor | New, untested |
-| Dust and scratches: toggle on camera, slider + shuffle in editor | New, untested |
-| Grain on the live preview (animated) | New, untested |
-| Light leaks and frames on the live preview | New, untested. The preview uses normal blending, the saved photo uses Screen, so they look slightly different |
-| Front camera (FLIP button, only shown when the phone has one) | New, untested; photos are mirrored in code to match the preview |
-| Video (PHOTO/VIDEO switch beside the shutter) | New, untested. See "How video works" |
-| More stocks and user presets | Stocks added. "SAVE LOOK" on the camera and in the editor saves filter, strength, grain, vignette, dust, leak and frame as a named look. Delete looks in Settings |
-| Before/after compare | Press and hold the camera preview or the editor image |
-| Settings screen | New, untested: default grain and vignette, stamp default and format, Polaroid color, saved looks |
-| Date stamp | New, untested. Off by default (the owner does not care about it), toggle with STAMP on the camera or the Stamp tab in the editor. Photos only |
+| Live preview with filter, grain, vignette, dust, leak, Polaroid frame | Works |
+| Photo capture, editor, save to `Pictures/lolacam` | Works |
+| Editor: 35mm frame, crop 1:1, rotate, date stamp | Works |
+| Gallery import | Works |
+| Remember last filter, press-and-hold compare (camera) | Works |
+| Saved looks (save from camera, listed in Settings) | Works. Applying and deleting a look not tried |
+| Settings screen | Opens and shows values. Changing each setting not tried |
+| Front camera and level line | Work with the emulated camera and sensor |
+| Video, rear and front | Works: 3:4, look baked in, audio track present (emulator audio was off, so the sound itself is unheard) |
+| Front camera photo, compare in the editor, SHUFFLE dust | Not tried |
+
+The new film stocks and effect strengths are still guesses that need tuning by eye on a real screen.
 
 ## How video works
 
@@ -37,8 +32,8 @@ CameraX records the raw clip. Media3 Transformer then re-encodes it (H.264) with
 2. one overlay holding leak, vignette, dust, frame and grain. Grain cycles through 4 pre-rendered frames at about 12 fps.
 
 The result is saved to `Movies/lolacam`. The date stamp is not applied to video.
-Things to check first on a device: the overlay covers the whole frame, the colors match the preview, audio is kept, and a clip shot on the front camera is not flipped.
-If `OverlayEffect` misplaces the overlay, set `OverlaySettings` scale in `VideoProcessor.kt` so it matches the frame size.
+Media3 works in linear light by default, which made clips much darker than the preview. `VideoProcessor.kt` sets `WORKING_COLOR_SPACE_ORIGINAL`; keep it.
+The recorder is set to 4:3 so clips match the preview's shape.
 
 ## Known limitations
 
@@ -63,7 +58,8 @@ $env:JAVA_HOME="C:\Users\diogo\android-dev\jdk-17.0.21.1+2"
 
 `run.ps1` builds, boots the `lola` emulator if needed, installs the APK and opens the app.
 The JDK and Android SDK live in `C:\Users\diogo\android-dev`, outside the repo. `local.properties` points at that SDK and is git-ignored (`sdk.dir=C:/Users/diogo/android-dev/sdk`).
-The `lola` emulator image is installed, but the emulator needs hardware virtualization (BIOS setting plus the Windows Hypervisor Platform feature). Until that is on, test on a USB phone with `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
+The `lola` emulator works on this PC (virtualization and Windows Hypervisor Platform are on). Agents run it with `-no-window` and read the screen with `adb exec-out screencap`.
+For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`.
 
 ## Code map
 
@@ -85,7 +81,7 @@ The `lola` emulator image is installed, but the emulator needs hardware virtuali
 
 ## Suggested next steps
 
-1. Run on a phone and go through every "untested" row above.
+1. Try it on a real phone, especially video, audio and the level tilt direction.
 2. Tune the new film stocks and effect strengths by eye.
 3. Draw a polished dalmatian icon.
 4. Add a photo library screen and a progress bar for video export.

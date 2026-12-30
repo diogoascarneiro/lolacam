@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -147,6 +148,7 @@ fun CameraScreen(
     val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
     val recorder = remember {
         Recorder.Builder()
+            .setAspectRatio(AspectRatio.RATIO_4_3)
             .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
             .build()
     }
@@ -289,13 +291,13 @@ fun CameraScreen(
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
             if (!showOriginal) {
+                if (look.grain > 0f) GrainOverlay(look.grain, grainPhase)
                 Image(
                     bitmap = overlay.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (look.grain > 0f) GrainOverlay(look.grain, grainPhase)
             }
             if (settings.showGrid) GridOverlay()
             if (levelEnabled) LevelOverlay(roll)
