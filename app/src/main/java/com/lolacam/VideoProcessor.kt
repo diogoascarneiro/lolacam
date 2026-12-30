@@ -1,17 +1,12 @@
 package com.lolacam
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.DefaultVideoFrameProcessor
-import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.RgbMatrix
-import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -29,40 +24,53 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 
-/**
- * Bakes the look into a recorded video: the film filter as a color matrix,
- * then leak, vignette, dust, animated grain and frame as one overlay on top.
- * The date stamp is photo-only.
- */
+/** Bakes the look into a recorded video with [LookEffect]. The date stamp is photo-only. */
 object VideoProcessor {
-    private const val GRAIN_FRAME_COUNT = 4
-    private const val GRAIN_FRAME_DURATION_US = 80_000L
     private const val PROGRESS_POLL_MS = 200L
+
+    /** Video encoders are happiest with sides that are multiples of this. */
+    private const val ENCODER_BLOCK = 16
 
     suspend fun render(context: Context, input: File, params: EditParams, onProgress: (Float) -> Unit): File {
         val (width, height) = withContext(Dispatchers.IO) { uprightSize(input) }
-        val grainFrames = withContext(Dispatchers.Default) {
-            List(GRAIN_FRAME_COUNT) { Processor.renderOverlay(width, height, params, includeGrain = true, grainPhase = it) }
+        val look = withContext(Dispatchers.Default) {
+            val layout = videoLayout(width, height, params.frame)
+            LookEffect(
+                colorMatrix = params.filter.matrix4x4ColumnMajor(params.filterStrength),
+                leak = Processor.leakLayer(layout.photoWidth, layout.photoHeight, params),
+                cover = Processor.coverLayer(layout.photoWidth, layout.photoHeight, params),
+                frame = Processor.frameLayer(layout, params),
+                layout = layout,
+                grain = params.grain,
+            )
         }
-        val overlay = object : BitmapOverlay() {
-            override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                val index = (presentationTimeUs / GRAIN_FRAME_DURATION_US).toInt().mod(grainFrames.size)
-                return grainFrames[index]
-            }
-        }
-
-        val colorMatrix = params.filter.matrix4x4ColumnMajor(params.filterStrength)
-        val videoEffects = ImmutableList.of<Effect>(
-            RgbMatrix { _, _ -> colorMatrix },
-            OverlayEffect(listOf<TextureOverlay>(overlay)),
-        )
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
-            .setEffects(Effects(emptyList(), videoEffects))
+            .setEffects(Effects(emptyList(), ImmutableList.of<Effect>(look)))
             .build()
         val output = File(context.cacheDir, "lolacam_out_${System.currentTimeMillis()}.mp4")
 
         return withContext(Dispatchers.Main) { export(context, edited, output, onProgress) }
+    }
+
+    /** The photo's frame layout, shrunk so a framed clip is no longer than the recording. */
+    private fun videoLayout(width: Int, height: Int, frame: FrameStyle): FrameLayout {
+        val full = Processor.frameLayout(width, height, frame)
+        if (frame == FrameStyle.None) return full
+        val scale = maxOf(width, height).toFloat() / maxOf(full.width, full.height)
+        fun scaled(value: Int) = (value * scale).roundToInt()
+        fun block(value: Int) = (value * scale / ENCODER_BLOCK).roundToInt() * ENCODER_BLOCK
+        val outputWidth = block(full.width)
+        val outputHeight = block(full.height)
+        return FrameLayout(
+            width = outputWidth,
+            height = outputHeight,
+            photoLeft = scaled(full.photoLeft),
+            photoTop = scaled(full.photoTop),
+            photoWidth = scaled(full.photoWidth).coerceAtMost(outputWidth - scaled(full.photoLeft)),
+            photoHeight = scaled(full.photoHeight).coerceAtMost(outputHeight - scaled(full.photoTop)),
+        )
     }
 
     private suspend fun export(context: Context, item: EditedMediaItem, output: File, onProgress: (Float) -> Unit): File = coroutineScope {

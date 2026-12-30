@@ -30,7 +30,6 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,12 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -84,19 +80,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
-import kotlin.random.Random
 
 private const val LEVEL_TOLERANCE_DEGREES = 1.5f
-private const val OVERLAY_WIDTH = 540
-private const val OVERLAY_HEIGHT = 720
 private const val GRAIN_TICK_MS = 90L
 private const val EFFECT_ON_AMOUNT = 0.5f
-
-private enum class CaptureMode(val label: String) { Photo("PHOTO"), Video("VIDEO") }
 
 @Composable
 fun CameraScreen(
     settings: AppSettings,
+    camera: CameraState,
     onCaptured: (Bitmap, EditParams) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -127,11 +119,7 @@ fun CameraScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    var look by remember { mutableStateOf(settings.startingParams()) }
-    var mode by remember { mutableStateOf(CaptureMode.Photo) }
-    var useFrontCamera by remember { mutableStateOf(false) }
     var hasFrontCamera by remember { mutableStateOf(false) }
-    var levelEnabled by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
     var savingLook by remember { mutableStateOf(false) }
     var processingVideo by remember { mutableStateOf(false) }
@@ -139,7 +127,10 @@ fun CameraScreen(
     var recording by remember { mutableStateOf<Recording?>(null) }
     var recordedSeconds by remember { mutableIntStateOf(0) }
     var grainPhase by remember { mutableIntStateOf(0) }
-    val roll by rememberRollDegrees(levelEnabled)
+    val look = camera.look
+    val mode = camera.mode
+    val useFrontCamera = camera.useFrontCamera
+    val roll by rememberRollDegrees(camera.levelEnabled)
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -200,11 +191,7 @@ fun CameraScreen(
 
     DisposableEffect(Unit) { onDispose { recording?.stop() } }
 
-    val overlay = remember(look.vignette, look.dust, look.dustSeed, look.leakStyle, look.leakStrength, look.frame, look.frameColor) {
-        Processor.renderOverlay(OVERLAY_WIDTH, OVERLAY_HEIGHT, look, includeGrain = false)
-    }
-
-    fun shotParams() = look.copy(dustSeed = Random.nextInt(), takenAt = System.currentTimeMillis())
+    fun shotParams() = camera.look.copy(takenAt = System.currentTimeMillis())
 
     fun takePhoto() {
         val params = shotParams()
@@ -215,6 +202,7 @@ fun CameraScreen(
                     val upright = image.toBitmap().rotated(image.imageInfo.rotationDegrees)
                     image.close()
                     val shot = if (useFrontCamera && hasFrontCamera) upright.mirrored() else upright
+                    camera.reshuffleDust()
                     onCaptured(shot, params)
                 }
 
@@ -243,6 +231,7 @@ fun CameraScreen(
     @SuppressLint("MissingPermission")
     fun startRecording() {
         val params = shotParams()
+        camera.reshuffleDust()
         val raw = File(context.cacheDir, "lolacam_raw_${System.currentTimeMillis()}.mp4")
         var pending = recorder.prepareRecording(context, FileOutputOptions.Builder(raw).build())
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -272,7 +261,7 @@ fun CameraScreen(
 
     fun switchMode(target: CaptureMode) {
         if (recording != null || processingVideo) return
-        mode = target
+        camera.mode = target
         val audioGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (target == CaptureMode.Video && !audioGranted) audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
@@ -286,25 +275,29 @@ fun CameraScreen(
             Text("LOLACAM", color = Amber)
             Row {
                 ToggleChip("GRID", settings.showGrid) { settings.updateShowGrid(!settings.showGrid) }
-                ToggleChip("LEVEL", levelEnabled) { levelEnabled = !levelEnabled }
-                if (hasFrontCamera) ToggleChip("FLIP", useFrontCamera) { if (recording == null) useFrontCamera = !useFrontCamera }
+                ToggleChip("LEVEL", camera.levelEnabled) { camera.levelEnabled = !camera.levelEnabled }
+                if (hasFrontCamera) ToggleChip("FLIP", useFrontCamera) { if (recording == null) camera.useFrontCamera = !camera.useFrontCamera }
                 ToggleChip("SETTINGS", false, onOpenSettings)
             }
         }
 
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
-            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-            if (!showOriginal) {
-                if (look.grain > 0f) GrainOverlay(look.grain, grainPhase)
-                Image(
-                    bitmap = overlay.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            val shownLook = when {
+                showOriginal -> look.withoutLook()
+                mode == CaptureMode.Video -> look.copy(stamp = false)
+                else -> look
             }
-            if (settings.showGrid) GridOverlay()
-            if (levelEnabled) LevelOverlay(roll)
+            LivePreview(
+                look = shownLook,
+                landscape = false,
+                grainPhase = grainPhase,
+                modifier = Modifier.fillMaxSize(),
+                camera = { AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize()) },
+                guides = {
+                    if (settings.showGrid) GridOverlay()
+                    if (camera.levelEnabled) LevelOverlay(roll)
+                },
+            )
             if (showOriginal) Text("ORIGINAL", color = Cream, modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
             if (recording != null) Text("● REC %d:%02d".format(recordedSeconds / 60, recordedSeconds % 60), color = Color.Red, modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
             if (processingVideo) {
@@ -333,17 +326,17 @@ fun CameraScreen(
         ) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
                 items(settings.presets.toList()) { preset ->
-                    FilterChip(selected = false, onClick = { look = preset.applyTo(look) }, label = { Text("★ ${preset.name}") })
+                    FilterChip(selected = false, onClick = { camera.look = preset.applyTo(look) }, label = { Text("★ ${preset.name}") })
                 }
                 items(Filters.all) { option ->
-                    FilterChip(selected = option == look.filter, onClick = { look = look.copy(filter = option) }, label = { Text(option.name) })
+                    FilterChip(selected = option == look.filter, onClick = { camera.look = look.copy(filter = option) }, label = { Text(option.name) })
                 }
             }
             EffectToggles(
                 look = look,
                 settings = settings,
                 canStamp = mode == CaptureMode.Photo,
-                onChange = { look = it },
+                onChange = { camera.look = it },
                 onSaveLook = { savingLook = true },
             )
             Row(
@@ -410,14 +403,6 @@ private fun EffectToggles(
 private fun LeakStyle.next(): LeakStyle = LeakStyle.entries[(ordinal + 1) % LeakStyle.entries.size]
 
 private fun FrameStyle.next(): FrameStyle = FrameStyle.entries[(ordinal + 1) % FrameStyle.entries.size]
-
-@Composable
-private fun GrainOverlay(amount: Float, phase: Int) {
-    Canvas(Modifier.fillMaxSize()) {
-        val scale = (size.width / OVERLAY_WIDTH * 1.5f).coerceAtLeast(1f)
-        drawContext.canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, Processor.grainOverlayPaint(amount, scale, phase))
-    }
-}
 
 @Composable
 private fun GridOverlay() {

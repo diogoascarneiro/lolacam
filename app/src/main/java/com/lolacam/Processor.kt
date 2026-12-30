@@ -2,14 +2,13 @@ package com.lolacam
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -18,6 +17,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class FrameStyle(val label: String) { None("None"), Polaroid("Polaroid"), Film35("35mm") }
@@ -79,12 +79,27 @@ data class EditParams(
     )
 }
 
+/** Where the picture sits inside its frame, in pixels. */
+data class FrameLayout(
+    val width: Int,
+    val height: Int,
+    val photoLeft: Int,
+    val photoTop: Int,
+    val photoWidth: Int,
+    val photoHeight: Int,
+)
+
+/**
+ * The single definition of the look. The saved photo, the live preview and the video export
+ * all draw these layers in this order with these blend modes, so they match.
+ */
 object Processor {
     private const val STAMP_ORANGE = 0xFFFF8A1F.toInt()
     private const val FILM_BAND_COLOR = 0xFF141110.toInt()
     private const val SPROCKET_COLOR = 0xFFF4EFE4.toInt()
+    private const val REFERENCE_SIDE = 1400f
 
-    private val noiseTile: Bitmap by lazy {
+    val noiseTile: Bitmap by lazy {
         val size = 256
         val random = Random(7)
         val pixels = IntArray(size * size) {
@@ -94,71 +109,92 @@ object Processor {
         Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
     }
 
-    /** Black and white specks with random alpha, so normal blending adds grain without shifting brightness. */
-    private val grainOverlayTile: Bitmap by lazy {
-        val size = 256
-        val random = Random(11)
-        val pixels = IntArray(size * size) {
-            val v = random.nextInt(256)
-            val alpha = kotlin.math.abs(v - 128) * 2
-            if (v > 128) Color.argb(alpha, 255, 255, 255) else Color.argb(alpha, 0, 0, 0)
-        }
-        Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-    }
-
     fun render(source: Bitmap, params: EditParams): Bitmap {
         val base = cropAndRotate(source, params)
-        val out = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
+        val photo = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(photo)
 
         val colorPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(params.filter.matrix(params.filterStrength))
         }
         canvas.drawBitmap(base, 0f, 0f, colorPaint)
 
-        drawLeak(canvas, out.width, out.height, params.leakStyle, params.leakStrength)
-        drawVignette(canvas, out.width, out.height, params.vignette)
-        drawDust(canvas, out.width, out.height, params.dust, params.dustSeed)
-        drawGrain(canvas, out.width, out.height, params.grain)
-        if (params.stamp) drawStamp(canvas, out.width, out.height, params.takenAt, params.stampFormat)
+        drawLeak(canvas, photo.width, photo.height, params.leakStyle, params.leakStrength, BlendMode.SCREEN)
+        drawVignette(canvas, photo.width, photo.height, params.vignette)
+        drawDust(canvas, photo.width, photo.height, params.dust, params.dustSeed)
+        if (params.grain > 0f) {
+            val paint = grainPaint(params.grain, grainScale(photo.width, photo.height), phase = 0)
+            canvas.drawRect(0f, 0f, photo.width.toFloat(), photo.height.toFloat(), paint)
+        }
+        if (params.stamp) drawStamp(canvas, photo.width, photo.height, params.takenAt, params.stampFormat)
 
-        return when (params.frame) {
-            FrameStyle.None -> out
-            FrameStyle.Polaroid -> polaroid(out, params.frameColor.color)
-            FrameStyle.Film35 -> film35(out)
+        if (params.frame == FrameStyle.None) return photo
+        val layout = frameLayout(photo.width, photo.height, params.frame)
+        val framed = Bitmap.createBitmap(layout.width, layout.height, Bitmap.Config.ARGB_8888)
+        Canvas(framed).apply {
+            drawBitmap(photo, layout.photoLeft.toFloat(), layout.photoTop.toFloat(), null)
+            drawFrame(this, layout, params)
+        }
+        return framed
+    }
+
+    fun frameLayout(photoWidth: Int, photoHeight: Int, frame: FrameStyle): FrameLayout {
+        val shortSide = minOf(photoWidth, photoHeight)
+        return when (frame) {
+            FrameStyle.None -> FrameLayout(photoWidth, photoHeight, 0, 0, photoWidth, photoHeight)
+            FrameStyle.Polaroid -> {
+                val side = (shortSide * 0.06f).toInt()
+                val bottom = (shortSide * 0.22f).toInt()
+                FrameLayout(photoWidth + side * 2, photoHeight + side + bottom, side, side, photoWidth, photoHeight)
+            }
+            FrameStyle.Film35 -> {
+                val band = (shortSide * 0.12f).toInt()
+                FrameLayout(photoWidth, photoHeight + band * 2, 0, band, photoWidth, photoHeight)
+            }
         }
     }
 
-    /**
-     * Transparent layer holding every effect that does not need the photo's pixels:
-     * leak, vignette, dust, grain and an inner frame. Drawn over the live preview and over video.
-     */
-    fun renderOverlay(width: Int, height: Int, params: EditParams, includeGrain: Boolean, grainPhase: Int = 0): Bitmap {
-        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        drawLeak(canvas, width, height, params.leakStyle, params.leakStrength)
-        drawVignette(canvas, width, height, params.vignette)
-        drawDust(canvas, width, height, params.dust, params.dustSeed)
-        if (includeGrain) drawGrainOverlay(canvas, width, height, params.grain, grainPhase)
-        drawInnerFrame(canvas, width, height, params)
-        return out
+    /** Light leak alone on transparency; composite it with [BlendMode.SCREEN]. */
+    fun leakLayer(width: Int, height: Int, params: EditParams): Bitmap =
+        layer(width, height) { drawLeak(it, width, height, params.leakStyle, params.leakStrength, BlendMode.SRC_OVER) }
+
+    /** Vignette and dust on transparency, composited normally. */
+    fun coverLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) {
+        drawVignette(it, width, height, params.vignette)
+        drawDust(it, width, height, params.dust, params.dustSeed)
     }
 
-    /** A paint that lays animated grain over the live preview; change [phase] to move the grain. */
-    fun grainOverlayPaint(amount: Float, scale: Float, phase: Int): Paint {
-        val shader = BitmapShader(grainOverlayTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    fun stampLayer(width: Int, height: Int, params: EditParams): Bitmap = layer(width, height) {
+        if (params.stamp) drawStamp(it, width, height, params.takenAt, params.stampFormat)
+    }
+
+    /** The frame around a transparent hole where the picture shows. */
+    fun frameLayer(layout: FrameLayout, params: EditParams): Bitmap =
+        layer(layout.width, layout.height) { drawFrame(it, layout, params) }
+
+    fun grainScale(width: Int, height: Int) = (maxOf(width, height) / REFERENCE_SIDE).coerceAtLeast(1f)
+
+    fun grainAlpha(amount: Float) = (amount * 200).toInt().coerceIn(0, 255)
+
+    /** Grain as an Overlay-blended noise fill; change [phase] to move it. */
+    fun grainPaint(amount: Float, scale: Float, phase: Int): Paint {
+        val shader = BitmapShader(noiseTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
         val random = Random(phase)
         shader.setLocalMatrix(
             Matrix().apply {
                 setScale(scale, scale)
-                postTranslate(random.nextInt(256).toFloat(), random.nextInt(256).toFloat())
+                if (phase != 0) postTranslate(random.nextInt(256).toFloat(), random.nextInt(256).toFloat())
             },
         )
         return Paint().apply {
             this.shader = shader
-            alpha = (amount * 255 * 0.3f).toInt().coerceIn(0, 255)
+            alpha = grainAlpha(amount)
+            blendMode = BlendMode.OVERLAY
         }
     }
+
+    private inline fun layer(width: Int, height: Int, draw: (Canvas) -> Unit): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
 
     private fun cropAndRotate(source: Bitmap, params: EditParams): Bitmap {
         val matrix = Matrix().apply { postRotate(params.rotationQuarterTurns * 90f) }
@@ -176,20 +212,19 @@ object Processor {
         return Bitmap.createBitmap(rotated, x, y, cropWidth, cropHeight)
     }
 
-    private fun drawLeak(canvas: Canvas, width: Int, height: Int, style: LeakStyle, strength: Float) {
+    private fun drawLeak(canvas: Canvas, width: Int, height: Int, style: LeakStyle, strength: Float, mode: BlendMode) {
         if (style == LeakStyle.Off || strength <= 0f) return
         val alpha = (strength * 220).toInt().coerceIn(0, 255)
-        val radius = maxOf(width, height) * 0.8f
         val paint = Paint().apply {
             shader = RadialGradient(
                 style.cx * width,
                 style.cy * height,
-                radius,
+                maxOf(width, height) * 0.8f,
                 Color.argb(alpha, Color.red(style.color), Color.green(style.color), Color.blue(style.color)),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP,
             )
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            blendMode = mode
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
     }
@@ -213,7 +248,7 @@ object Processor {
     private fun drawDust(canvas: Canvas, width: Int, height: Int, amount: Float, seed: Int) {
         if (amount <= 0f) return
         val random = Random(seed)
-        val scale = (maxOf(width, height) / 1400f).coerceAtLeast(0.5f)
+        val scale = (maxOf(width, height) / REFERENCE_SIDE).coerceAtLeast(0.5f)
         val w = width.toFloat()
         val h = height.toFloat()
 
@@ -256,25 +291,6 @@ object Processor {
         }
     }
 
-    private fun drawGrain(canvas: Canvas, width: Int, height: Int, amount: Float) {
-        if (amount <= 0f) return
-        val shader = BitmapShader(noiseTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        val scale = (maxOf(width, height) / 1400f).coerceAtLeast(1f)
-        shader.setLocalMatrix(Matrix().apply { setScale(scale, scale) })
-        val paint = Paint().apply {
-            this.shader = shader
-            alpha = (amount * 200).toInt().coerceIn(0, 255)
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-    }
-
-    private fun drawGrainOverlay(canvas: Canvas, width: Int, height: Int, amount: Float, phase: Int) {
-        if (amount <= 0f) return
-        val scale = (maxOf(width, height) / 900f).coerceAtLeast(1f)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grainOverlayPaint(amount, scale, phase))
-    }
-
     private fun drawStamp(canvas: Canvas, width: Int, height: Int, takenAt: Long, format: StampFormat) {
         val text = SimpleDateFormat(format.pattern, Locale.US).format(Date(takenAt))
         val shortSide = minOf(width, height).toFloat()
@@ -290,48 +306,21 @@ object Processor {
         canvas.drawText(text, width - margin, height - margin, paint)
     }
 
-    private fun drawInnerFrame(canvas: Canvas, width: Int, height: Int, params: EditParams) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        when (params.frame) {
-            FrameStyle.None -> Unit
-            FrameStyle.Polaroid -> {
-                val paint = Paint().apply { color = params.frameColor.color }
-                val side = w * 0.06f
-                val bottom = w * 0.16f
-                canvas.drawRect(0f, 0f, w, side, paint)
-                canvas.drawRect(0f, 0f, side, h, paint)
-                canvas.drawRect(w - side, 0f, w, h, paint)
-                canvas.drawRect(0f, h - bottom, w, h, paint)
-            }
-            FrameStyle.Film35 -> {
-                val band = minOf(w, h) * 0.09f
-                val paint = Paint().apply { color = FILM_BAND_COLOR }
-                canvas.drawRect(0f, 0f, w, band, paint)
-                canvas.drawRect(0f, h - band, w, h, paint)
-                drawSprocketHoles(canvas, w, band, 0f, h - band)
-            }
-        }
-    }
-
-    private fun polaroid(photo: Bitmap, borderColor: Int): Bitmap {
-        val side = (photo.width * 0.06f).toInt()
-        val bottom = (photo.width * 0.22f).toInt()
-        val out = Bitmap.createBitmap(photo.width + side * 2, photo.height + side + bottom, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(borderColor)
-        canvas.drawBitmap(photo, side.toFloat(), side.toFloat(), null)
-        return out
-    }
-
-    private fun film35(photo: Bitmap): Bitmap {
-        val band = (minOf(photo.width, photo.height) * 0.12f).toInt()
-        val out = Bitmap.createBitmap(photo.width, photo.height + band * 2, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(FILM_BAND_COLOR)
-        canvas.drawBitmap(photo, 0f, band.toFloat(), null)
-        drawSprocketHoles(canvas, out.width.toFloat(), band.toFloat(), 0f, (band + photo.height).toFloat())
-        return out
+    private fun drawFrame(canvas: Canvas, layout: FrameLayout, params: EditParams) {
+        if (params.frame == FrameStyle.None) return
+        val color = if (params.frame == FrameStyle.Polaroid) params.frameColor.color else FILM_BAND_COLOR
+        val paint = Paint().apply { this.color = color }
+        val width = layout.width.toFloat()
+        val height = layout.height.toFloat()
+        val left = layout.photoLeft.toFloat()
+        val top = layout.photoTop.toFloat()
+        val right = left + layout.photoWidth
+        val bottom = top + layout.photoHeight
+        canvas.drawRect(0f, 0f, width, top, paint)
+        canvas.drawRect(0f, bottom, width, height, paint)
+        canvas.drawRect(0f, top, left, bottom, paint)
+        canvas.drawRect(right, top, width, bottom, paint)
+        if (params.frame == FrameStyle.Film35) drawSprocketHoles(canvas, width, top, 0f, bottom)
     }
 
     private fun drawSprocketHoles(canvas: Canvas, width: Float, band: Float, topBandY: Float, bottomBandY: Float) {
@@ -340,10 +329,11 @@ object Processor {
         val holeHeight = band * 0.36f
         val step = band * 0.9f
         val inset = (band - holeHeight) / 2f
+        val corner = (band * 0.04f).roundToInt().toFloat()
         var x = step / 2f
         while (x + holeWidth < width) {
-            canvas.drawRoundRect(RectF(x, topBandY + inset, x + holeWidth, topBandY + inset + holeHeight), 4f, 4f, holePaint)
-            canvas.drawRoundRect(RectF(x, bottomBandY + inset, x + holeWidth, bottomBandY + inset + holeHeight), 4f, 4f, holePaint)
+            canvas.drawRoundRect(RectF(x, topBandY + inset, x + holeWidth, topBandY + inset + holeHeight), corner, corner, holePaint)
+            canvas.drawRoundRect(RectF(x, bottomBandY + inset, x + holeWidth, bottomBandY + inset + holeHeight), corner, corner, holePaint)
             x += step
         }
     }

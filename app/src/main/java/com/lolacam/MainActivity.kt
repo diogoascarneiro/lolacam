@@ -33,6 +33,7 @@ private class EditSession(val photo: Bitmap, val params: EditParams)
 private fun App() {
     val context = LocalContext.current
     val settings = remember { AppSettings(context) }
+    val camera = remember { CameraState(settings) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
     var showingLibrary by remember { mutableStateOf(false) }
@@ -49,8 +50,12 @@ private fun App() {
     val session = editing
     when {
         showingSettings -> {
-            BackHandler { showingSettings = false }
-            SettingsScreen(settings = settings, onClose = { showingSettings = false })
+            val close = {
+                camera.applyDefaults()
+                showingSettings = false
+            }
+            BackHandler(onBack = close)
+            SettingsScreen(settings = settings, onClose = close)
         }
         session != null -> {
             BackHandler { editing = null }
@@ -66,6 +71,7 @@ private fun App() {
         }
         else -> CameraScreen(
             settings = settings,
+            camera = camera,
             onCaptured = { photo, params -> editing = EditSession(photo, params) },
             onOpenLibrary = { showingLibrary = true },
             onOpenSettings = { showingSettings = true },
