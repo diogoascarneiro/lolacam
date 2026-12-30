@@ -17,9 +17,13 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -34,8 +38,9 @@ import kotlin.coroutines.resumeWithException
 object VideoProcessor {
     private const val GRAIN_FRAME_COUNT = 4
     private const val GRAIN_FRAME_DURATION_US = 80_000L
+    private const val PROGRESS_POLL_MS = 200L
 
-    suspend fun render(context: Context, input: File, params: EditParams): File {
+    suspend fun render(context: Context, input: File, params: EditParams, onProgress: (Float) -> Unit): File {
         val (width, height) = withContext(Dispatchers.IO) { uprightSize(input) }
         val grainFrames = withContext(Dispatchers.Default) {
             List(GRAIN_FRAME_COUNT) { Processor.renderOverlay(width, height, params, includeGrain = true, grainPhase = it) }
@@ -57,11 +62,21 @@ object VideoProcessor {
             .build()
         val output = File(context.cacheDir, "lolacam_out_${System.currentTimeMillis()}.mp4")
 
-        return withContext(Dispatchers.Main) { export(context, edited, output) }
+        return withContext(Dispatchers.Main) { export(context, edited, output, onProgress) }
     }
 
-    private suspend fun export(context: Context, item: EditedMediaItem, output: File): File =
-        suspendCancellableCoroutine { continuation ->
+    private suspend fun export(context: Context, item: EditedMediaItem, output: File, onProgress: (Float) -> Unit): File = coroutineScope {
+        var transformerInUse: Transformer? = null
+        val poller = launch {
+            val holder = ProgressHolder()
+            while (true) {
+                delay(PROGRESS_POLL_MS)
+                if (transformerInUse?.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress(holder.progress / 100f)
+                }
+            }
+        }
+        val result = suspendCancellableCoroutine { continuation ->
             // The film matrices are tuned on gamma-encoded pixels, like photos. Linear light crushes the shadows.
             val frameProcessor = DefaultVideoFrameProcessor.Factory.Builder()
                 .setSdrWorkingColorSpace(DefaultVideoFrameProcessor.WORKING_COLOR_SPACE_ORIGINAL)
@@ -82,8 +97,12 @@ object VideoProcessor {
                 )
                 .build()
             continuation.invokeOnCancellation { transformer.cancel() }
+            transformerInUse = transformer
             transformer.start(item, output.absolutePath)
         }
+        poller.cancel()
+        result
+    }
 
     /** Width and height as the viewer sees them, after the recorder's rotation flag. */
     private fun uprightSize(file: File): Pair<Int, Int> {

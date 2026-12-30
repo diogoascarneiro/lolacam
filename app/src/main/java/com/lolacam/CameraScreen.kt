@@ -51,12 +51,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,6 +135,7 @@ fun CameraScreen(
     var showOriginal by remember { mutableStateOf(false) }
     var savingLook by remember { mutableStateOf(false) }
     var processingVideo by remember { mutableStateOf(false) }
+    var videoProgress by remember { mutableFloatStateOf(0f) }
     var recording by remember { mutableStateOf<Recording?>(null) }
     var recordedSeconds by remember { mutableIntStateOf(0) }
     var grainPhase by remember { mutableIntStateOf(0) }
@@ -225,8 +228,9 @@ fun CameraScreen(
 
     fun processAndSaveVideo(raw: File, params: EditParams) {
         processingVideo = true
+        videoProgress = 0f
         scope.launch {
-            val rendered = runCatching { VideoProcessor.render(context, raw, params) }
+            val rendered = runCatching { VideoProcessor.render(context, raw, params) { videoProgress = it } }
             val saved = rendered.getOrNull()?.let { Storage.saveVideoToGallery(context, it) } ?: false
             rendered.getOrNull()?.delete()
             raw.delete()
@@ -305,7 +309,10 @@ fun CameraScreen(
             if (recording != null) Text("● REC %d:%02d".format(recordedSeconds / 60, recordedSeconds % 60), color = Color.Red, modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
             if (processingVideo) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
-                    Text("Developing video…", color = Cream)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Developing video… ${(videoProgress * 100).toInt()}%", color = Cream)
+                        LinearProgressIndicator(progress = { videoProgress }, modifier = Modifier.padding(top = 12.dp))
+                    }
                 }
             }
             Box(
