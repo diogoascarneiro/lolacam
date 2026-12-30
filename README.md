@@ -12,6 +12,8 @@ An Android camera app for shooting photos and video with old film looks, in the 
 - Editor with filter intensity, grain, vignette, dust, leaks, Polaroid and 35mm frames, date stamp, crop and rotate
 - Import photos from the gallery and edit them the same way
 - Saves to `Pictures/lolacam` and `Movies/lolacam`
+- Built-in library to view, play, edit, share and delete your shots
+- Works in portrait and landscape
 
 ## Build
 

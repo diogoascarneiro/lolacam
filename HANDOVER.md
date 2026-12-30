@@ -11,38 +11,39 @@ Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tr
 
 | Area | Status on the emulator |
 |---|---|
-| Live preview with filter, grain, vignette, dust, leak, Polaroid frame | Works |
+| Live preview: filter, grain, vignette, dust, leak, frames | Works, and matches the saved photo and video |
 | Photo capture, editor, save to `Pictures/lolacam` | Works |
 | Editor: 35mm frame, crop 1:1, rotate, date stamp | Works |
-| Gallery import | Works |
-| Remember last filter, press-and-hold compare (camera) | Works |
+| Video, rear and front | Works: look baked in, progress bar, audio track present (emulator audio was off, so the sound itself is unheard) |
+| Library: grid, play video, edit photo, delete, import from the gallery | Works |
+| Library: share | Not tried |
+| Landscape: camera, editor, library, settings, rotating while open | Works |
+| Level line in portrait and landscape | Works with the emulated sensor |
+| Remember last filter, keep toggles between shots, press-and-hold compare (camera) | Works |
 | Saved looks (save from camera, listed in Settings) | Works. Applying and deleting a look not tried |
 | Settings screen | Opens and shows values. Changing each setting not tried |
-| Front camera and level line | Work with the emulated camera and sensor |
-| Video, rear and front | Works: 3:4, look baked in, audio track present (emulator audio was off, so the sound itself is unheard) |
 | Front camera photo, compare in the editor, SHUFFLE dust | Not tried |
 
 The new film stocks and effect strengths are still guesses that need tuning by eye on a real screen.
 
-## How video works
+## How the look is drawn
 
-CameraX records the raw clip. Media3 Transformer then re-encodes it (H.264) with:
+`Processor.kt` is the single definition: color matrix, leak (Screen), vignette and dust, grain (Overlay), date stamp, frame.
 
-1. the film filter as one 4x4 color matrix (`FilmFilter.matrix4x4ColumnMajor`), then
-2. one overlay holding leak, vignette, dust, frame and grain. Grain cycles through 4 pre-rendered frames at about 12 fps.
+- **Saved photo:** `Processor.render` draws those in order onto the bitmap.
+- **Live preview:** `LivePreview.kt` draws the same layers with the same blend modes over the camera view. The canvas must not get its own graphics layer, or the blend modes stop mixing with the camera pixels.
+- **Video:** CameraX records a raw 4:3 clip, then Media3 Transformer re-encodes it (H.264) through one GL shader in `LookShader.kt`, which repeats the same math. The date stamp is photo-only.
 
-The result is saved to `Movies/lolacam`. The date stamp is not applied to video.
+Change an effect in `Processor.kt` and check whether `LookShader.kt` needs the same change.
 Media3 works in linear light by default, which made clips much darker than the preview. `VideoProcessor.kt` sets `WORKING_COLOR_SPACE_ORIGINAL`; keep it.
-The recorder is set to 4:3 so clips match the preview's shape.
 
 ## Known limitations
 
-- Portrait only.
 - The level line's tilt direction is not verified on a real device. If it leans the wrong way, flip the sign in `CameraScreen.kt`.
 - The icon is a raster image at one size (432px). It has no themed (monochrome) version.
-- No photo library screen: saved photos only appear in the phone's gallery app.
-- Video is processed after recording, so a long clip means a wait. There is no progress bar.
-- Live preview effects are an approximation of the saved result (blend modes differ).
+- The library only lists files lolacam saved itself. After a reinstall, older shots show up only in the phone's gallery app.
+- Video is processed after recording, so a long clip means a wait.
+- The activity handles rotation itself. Other system changes (such as font size) still restart it and drop an open edit.
 - The emulator camera takes a few seconds to bind. A shutter tap before that shows "Not bound to a valid Camera".
 
 ## How to build and test
@@ -65,17 +66,22 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 
 | File | What it does |
 |---|---|
-| `MainActivity.kt` | App root: camera, editor and settings screens, gallery picker |
-| `CameraScreen.kt` | CameraX preview, filter and look chips, effect toggles, live overlays, compare, front camera, photo and video capture |
+| `MainActivity.kt` | App root: camera, editor, library and settings screens, gallery picker |
+| `CameraScreen.kt` | CameraX setup, filter and look chips, effect toggles, compare, photo and video capture |
+| `CameraState.kt` | The camera's choices, kept while other screens are open |
+| `LivePreview.kt` | The camera view with the look layered on top |
 | `EditorScreen.kt` | Preview render and the tabbed edit controls, compare, save |
+| `LibraryScreen.kt` | Saved photos and videos: grid, player, edit, share, delete, import |
 | `SettingsScreen.kt` | Defaults and saved looks |
 | `AppSettings.kt` | SharedPreferences settings and `LookPreset` |
 | `Filters.kt` | Film stocks as color matrices, plus the 4x4 form used for video |
-| `Processor.kt` | Final photo render, and `renderOverlay` for the live preview and video |
-| `VideoProcessor.kt` | Media3 export of a recorded clip with the look baked in |
+| `Processor.kt` | The look: final photo render and the layers the preview and video use |
+| `VideoProcessor.kt` | Media3 export of a recorded clip, with progress |
+| `LookShader.kt` | GL version of the look for video |
+| `Rotation.kt` | Display rotation and orientation helpers |
 | `LevelSensor.kt` | Accelerometer roll angle, only listens while the level is on |
-| `Storage.kt` | Save photos and videos to MediaStore, decode picked photos, read EXIF date |
-| `Ui.kt` | Shared chips, slider, name dialog |
+| `Storage.kt` | Save, list and delete in MediaStore, decode picked photos, read EXIF date |
+| `Ui.kt` | Shared chips, slider, top bar, name dialog |
 | `Theme.kt` | Dark retro colors (ink, cream, amber) |
 | `app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png` | App icon: Lola in an instant photo, on `lola_icon_background` |
 
@@ -83,4 +89,3 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 
 1. Try it on a real phone, especially video, audio and the level tilt direction.
 2. Tune the new film stocks and effect strengths by eye.
-3. Add a photo library screen and a progress bar for video export.
