@@ -39,7 +39,7 @@ The recorder is set to 4:3 so clips match the preview's shape.
 
 - Portrait only.
 - The level line's tilt direction is not verified on a real device. If it leans the wrong way, flip the sign in `CameraScreen.kt`.
-- The icon is a first draft. Worth redrawing before publishing.
+- The icon is a raster image at one size (432px). It has no themed (monochrome) version.
 - No photo library screen: saved photos only appear in the phone's gallery app.
 - Video is processed after recording, so a long clip means a wait. There is no progress bar.
 - Live preview effects are an approximation of the saved result (blend modes differ).
@@ -77,11 +77,10 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 | `Storage.kt` | Save photos and videos to MediaStore, decode picked photos, read EXIF date |
 | `Ui.kt` | Shared chips, slider, name dialog |
 | `Theme.kt` | Dark retro colors (ink, cream, amber) |
-| `app/src/main/res/drawable/ic_dalmatian.xml` | App icon |
+| `app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png` | App icon: Lola in an instant photo, on `lola_icon_background` |
 
 ## Suggested next steps
 
 1. Try it on a real phone, especially video, audio and the level tilt direction.
 2. Tune the new film stocks and effect strengths by eye.
-3. Draw a polished dalmatian icon.
-4. Add a photo library screen and a progress bar for video export.
+3. Add a photo library screen and a progress bar for video export.
