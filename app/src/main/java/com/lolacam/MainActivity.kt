@@ -3,12 +3,14 @@ package com.lolacam
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -16,35 +18,61 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { LolaTheme { Box(Modifier.fillMaxSize().safeDrawingPadding()) { App() } } }
+        if (savedInstanceState == null) Darkroom.finishLeftoverVideos(this)
+        setContent { LolaTheme { Box(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) { App() } } }
     }
 }
 
-private class EditSession(val photo: Bitmap, val params: EditParams)
+/** [savedAs] is the shot that saving writes over, or null when saving should add a new photo. */
+private class EditSession(val photo: Bitmap, val params: EditParams, val savedAs: Uri?)
 
 @Composable
 private fun App() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings = remember { AppSettings(context) }
     val camera = remember { CameraState(settings) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
     var showingLibrary by remember { mutableStateOf(false) }
 
-    fun edit(uri: Uri) {
+    fun openEditor(load: () -> EditSession) {
+        scope.launch {
+            val session = runCatching { withContext(Dispatchers.IO) { load() } }.getOrNull()
+            if (session != null) editing = session
+            else Toast.makeText(context, "Could not open that photo", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun import(uri: Uri) = openEditor {
         val params = settings.startingParams(Filters.all.first()).copy(takenAt = Storage.takenAt(context, uri))
-        editing = EditSession(Storage.loadFromUri(context, uri), params)
+        EditSession(Storage.loadFromUri(context, uri), params, savedAs = null)
+    }
+
+    fun edit(item: SavedMedia) = openEditor {
+        val original = Originals.load(context, item.uri)
+        if (original != null) {
+            EditSession(original.first, original.second, savedAs = item.uri)
+        } else {
+            // No clean copy: the look is already in the picture, so start with no effects and save separately.
+            val params = EditParams(grain = 0f, takenAt = Storage.takenAt(context, item.uri))
+            EditSession(Storage.loadFromUri(context, item.uri), params, savedAs = null)
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) edit(uri)
+        if (uri != null) import(uri)
     }
 
     val session = editing
@@ -57,22 +85,24 @@ private fun App() {
             BackHandler(onBack = close)
             SettingsScreen(settings = settings, onClose = close)
         }
-        session != null -> {
-            BackHandler { editing = null }
-            EditorScreen(photo = session.photo, initialParams = session.params, settings = settings, onClose = { editing = null })
-        }
+        session != null -> EditorScreen(
+            photo = session.photo,
+            initialParams = session.params,
+            savedAs = session.savedAs,
+            settings = settings,
+            onClose = { editing = null },
+        )
         showingLibrary -> {
             BackHandler { showingLibrary = false }
             LibraryScreen(
                 onClose = { showingLibrary = false },
                 onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                onEdit = { edit(it.uri) },
+                onEdit = { edit(it) },
             )
         }
         else -> CameraScreen(
             settings = settings,
             camera = camera,
-            onCaptured = { photo, params -> editing = EditSession(photo, params) },
             onOpenLibrary = { showingLibrary = true },
             onOpenSettings = { showingSettings = true },
         )

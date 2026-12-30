@@ -12,7 +12,11 @@ Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tr
 | Area | Status on the emulator |
 |---|---|
 | Live preview: filter, grain, vignette, dust, leak, frames | Works, and matches the saved photo and video |
-| Photo capture, editor, save to `Pictures/lolacam` | Works |
+| Photo capture: saves by itself, four quick shots in a row, self-timer | Works |
+| Editing a saved shot: starts from the clean original and writes over the same photo | Works |
+| Leaving the camera, going home or closing the app while a video records or develops | Works: the clip is saved. Closing the app *while recording* still loses that clip |
+| Tap to focus and brightness slider | The controls work. The emulator picture does not react, so the effect is unseen |
+| Zoom and flash | Work on the emulated front camera (2x, flash on). Its back camera has neither. Pinch zoom and the video light are not tried |
 | Editor: 35mm frame, crop 1:1, rotate, date stamp | Works |
 | Video, rear and front | Works: look baked in, progress bar, audio track present (emulator audio was off, so the sound itself is unheard) |
 | Library: grid, play video, edit photo, delete, import from the gallery | Works |
@@ -22,7 +26,8 @@ Tested on the `lola` emulator (Android 15) on 30 Dec 2026. **Nothing has been tr
 | Remember last filter, keep toggles between shots, press-and-hold compare (camera) | Works |
 | Saved looks (save from camera, listed in Settings) | Works. Applying and deleting a look not tried |
 | Settings screen | Opens and shows values. Changing each setting not tried |
-| Front camera photo, compare in the editor, SHUFFLE dust | Not tried |
+| Front camera photo | Works |
+| Compare in the editor, Shuffle dust, shutter sound and vibration | Not tried |
 
 The new film stocks and effect strengths are still guesses that need tuning by eye on a real screen.
 
@@ -36,6 +41,14 @@ The new film stocks and effect strengths are still guesses that need tuning by e
 
 Change an effect in `Processor.kt` and check whether `LookShader.kt` needs the same change.
 Media3 works in linear light by default, which made clips much darker than the preview. `VideoProcessor.kt` sets `WORKING_COLOR_SPACE_ORIGINAL`; keep it.
+
+## How shots are saved
+
+`Darkroom.kt` develops and saves everything in its own scope, so changing screens never cancels it.
+
+- **Photos:** saved to the gallery at once. `Originals.kt` keeps the clean picture and its settings in the app's private `no_backup/originals`, named after the gallery id. This roughly doubles the space a photo takes.
+- **Videos:** recorded to `no_backup/recordings` next to a `.json` with the look, and deleted once saved. `finishLeftoverVideos` picks up any left behind the next time the app starts.
+- Imported photos and shots from before this change have no original, so editing them adds a new photo.
 
 ## Known limitations
 
@@ -68,6 +81,9 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 |---|---|
 | `MainActivity.kt` | App root: camera, editor, library and settings screens, gallery picker |
 | `CameraScreen.kt` | CameraX setup, filter and look chips, effect toggles, compare, photo and video capture |
+| `Darkroom.kt` | Develops and saves photos and videos, whatever screen is open |
+| `Originals.kt` | The clean photo and settings behind each saved shot |
+| `Icons.kt` | The line icons |
 | `CameraState.kt` | The camera's choices, kept while other screens are open |
 | `LivePreview.kt` | The camera view with the look layered on top |
 | `EditorScreen.kt` | Preview render and the tabbed edit controls, compare, save |
@@ -81,8 +97,9 @@ For a real phone, use `adb install -r app\build\outputs\apk\debug\app-debug.apk`
 | `Rotation.kt` | Display rotation and orientation helpers |
 | `LevelSensor.kt` | Accelerometer roll angle, only listens while the level is on |
 | `Storage.kt` | Save, list and delete in MediaStore, decode picked photos, read EXIF date |
-| `Ui.kt` | Shared chips, slider, top bar, name dialog |
-| `Theme.kt` | Dark retro colors (ink, cream, amber) |
+| `Ui.kt` | Shared film strip, icon buttons, chips, slider, top bar, dialogs |
+| `Theme.kt` | Neutral dark colors with amber, and the Hanken Grotesk font (license in `licenses/`) |
+| `res/drawable-nodpi/film_sample.jpg` | The photo of Lola shown in each film thumbnail |
 | `app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png` | App icon: Lola in an instant photo, on `lola_icon_background` |
 
 ## Suggested next steps

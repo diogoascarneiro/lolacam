@@ -20,14 +20,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,20 +38,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private const val THUMBNAIL_SIDE = 360
+
+private enum class LibraryFilter(val label: String) {
+    All("All"), Photos("Photos"), Videos("Videos");
+
+    fun shows(item: SavedMedia) = this == All || item.isVideo == (this == Videos)
+}
 
 /** Everything lolacam has saved, with a full view to play, edit, share or delete it. */
 @Composable
 fun LibraryScreen(onClose: () -> Unit, onImport: () -> Unit, onEdit: (SavedMedia) -> Unit) {
     val context = LocalContext.current
     var open by remember { mutableStateOf<SavedMedia?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    val media by produceState<List<SavedMedia>?>(null, revision) {
+    var filter by remember { mutableStateOf(LibraryFilter.All) }
+    val media by produceState<List<SavedMedia>?>(null, Darkroom.revision) {
         value = withContext(Dispatchers.IO) { Storage.listSaved(context) }
     }
 
@@ -63,19 +75,29 @@ fun LibraryScreen(onClose: () -> Unit, onImport: () -> Unit, onEdit: (SavedMedia
             onEdit = { onEdit(item) },
             onDeleted = {
                 open = null
-                revision++
+                Darkroom.libraryChanged()
             },
         )
         return
     }
 
+    val saved = media
+    val days = remember(saved, filter) { saved.orEmpty().filter(filter::shows).groupBy { it.day() } }
+
     Column(Modifier.fillMaxSize()) {
-        TopBar(title = "LIBRARY", onClose = onClose) {
-            TextButton(onClick = onImport) { Text("IMPORT", color = Amber) }
-        }
-        val saved = media
-        if (saved != null && saved.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nothing saved yet.", color = Cream) }
+        TopBar(title = "Library", onClose = onClose) { IconAction(LolaIcons.Add, "Import a photo", onClick = onImport) }
+        TextSwitch(LibraryFilter.entries, filter, { it.label }, Modifier.padding(horizontal = 4.dp)) { filter = it }
+        if (saved != null && days.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    when {
+                        saved.isEmpty() -> "Nothing here yet. Take a photo or import one."
+                        filter == LibraryFilter.Videos -> "No videos yet."
+                        else -> "No photos yet."
+                    },
+                    color = Dim,
+                )
+            }
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(110.dp),
@@ -83,24 +105,64 @@ fun LibraryScreen(onClose: () -> Unit, onImport: () -> Unit, onEdit: (SavedMedia
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(saved.orEmpty(), key = { it.uri.toString() }) { item -> Thumbnail(item) { open = item } }
+            days.forEach { (day, shots) ->
+                item(key = day.toString(), span = { GridItemSpan(maxLineSpan) }) { DayHeader(day, shots.size) }
+                items(shots, key = { it.uri.toString() }) { item ->
+                    Thumbnail(item, Modifier.aspectRatio(0.8f).clickable { open = item })
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Thumbnail(item: SavedMedia, onClick: () -> Unit) {
+private fun DayHeader(day: LocalDate, count: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(day.title(), color = Paper, style = MaterialTheme.typography.titleMedium)
+        Text(if (count == 1) "1 shot" else "$count shots", color = Dim, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun SavedMedia.day(): LocalDate = Instant.ofEpochSecond(addedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+
+private fun LocalDate.title(): String {
+    val today = LocalDate.now()
+    return when {
+        this == today -> "Today"
+        this == today.minusDays(1) -> "Yesterday"
+        year == today.year -> format(DateTimeFormatter.ofPattern("d MMMM"))
+        else -> format(DateTimeFormatter.ofPattern("d MMMM yyyy"))
+    }
+}
+
+@Composable
+fun Thumbnail(item: SavedMedia, modifier: Modifier = Modifier, showDuration: Boolean = true) {
     val context = LocalContext.current
-    val thumbnail by produceState<Bitmap?>(null, item.uri) {
+    val thumbnail by produceState<Bitmap?>(null, item.uri, Darkroom.revision) {
         value = withContext(Dispatchers.IO) {
             runCatching { context.contentResolver.loadThumbnail(item.uri, Size(THUMBNAIL_SIDE, THUMBNAIL_SIDE), null) }.getOrNull()
         }
     }
-    Box(Modifier.aspectRatio(1f).background(Panel).clickable(onClick = onClick)) {
+    Box(modifier.background(Panel).semantics { contentDescription = if (item.isVideo) "Video" else "Photo" }) {
         thumbnail?.let {
             Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-        if (item.isVideo) Text("▶", color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp))
+        if (showDuration && item.isVideo && item.durationMs > 0) {
+            Text(
+                "%d:%02d".format(item.durationMs / 60_000, item.durationMs / 1000 % 60),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 1.dp),
+            )
+        }
     }
 }
 
@@ -110,12 +172,12 @@ private fun MediaViewer(item: SavedMedia, onClose: () -> Unit, onEdit: () -> Uni
     var confirmingDelete by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        // No title: three actions need the whole width.
+        // No title: the actions need the width.
         TopBar(title = "", onClose = onClose) {
             Row {
-                if (!item.isVideo) TextButton(onClick = onEdit) { Text("EDIT", color = Amber) }
-                TextButton(onClick = { share(context, item) }) { Text("SHARE", color = Amber) }
-                TextButton(onClick = { confirmingDelete = true }) { Text("DELETE", color = Amber) }
+                if (!item.isVideo) IconAction(LolaIcons.Edit, "Edit", onClick = onEdit)
+                IconAction(LolaIcons.Share, "Share") { share(context, item) }
+                IconAction(LolaIcons.Delete, "Delete") { confirmingDelete = true }
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -124,20 +186,17 @@ private fun MediaViewer(item: SavedMedia, onClose: () -> Unit, onEdit: () -> Uni
     }
 
     if (confirmingDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
-            title = { Text(if (item.isVideo) "Delete this video?" else "Delete this photo?") },
-            text = { Text("It is removed from the phone, not only from lolacam.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmingDelete = false
-                        if (Storage.delete(context, item)) onDeleted()
-                        else Toast.makeText(context, "Could not delete it", Toast.LENGTH_SHORT).show()
-                    },
-                ) { Text("DELETE", color = Amber) }
+        ConfirmDialog(
+            title = if (item.isVideo) "Delete this video?" else "Delete this photo?",
+            message = "It is removed from the phone, not only from lolacam.",
+            confirm = "Delete",
+            cancel = "Cancel",
+            onConfirm = {
+                confirmingDelete = false
+                if (Storage.delete(context, item)) onDeleted()
+                else Toast.makeText(context, "Could not delete it", Toast.LENGTH_SHORT).show()
             },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("CANCEL", color = Amber) } },
+            onDismiss = { confirmingDelete = false },
         )
     }
 }
@@ -149,7 +208,7 @@ private fun Photo(item: SavedMedia) {
         value = withContext(Dispatchers.IO) { runCatching { Storage.loadFromUri(context, item.uri) }.getOrNull() }
     }
     bitmap?.let {
-        Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        Image(it.asImageBitmap(), contentDescription = "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }
 

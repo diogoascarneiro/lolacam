@@ -3,6 +3,7 @@ package com.lolacam
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -34,7 +35,7 @@ fun LivePreview(
     grainPhase: Int,
     modifier: Modifier = Modifier,
     camera: @Composable () -> Unit,
-    guides: @Composable () -> Unit,
+    guides: @Composable BoxScope.() -> Unit,
 ) {
     val width = if (landscape) LAYER_LONG_SIDE else LAYER_SHORT_SIDE
     val height = if (landscape) LAYER_SHORT_SIDE else LAYER_LONG_SIDE

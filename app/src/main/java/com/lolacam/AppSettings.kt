@@ -71,7 +71,7 @@ data class LookPreset(
     }
 }
 
-private inline fun <reified T : Enum<T>> enumOrDefault(name: String, default: T): T =
+inline fun <reified T : Enum<T>> enumOrDefault(name: String, default: T): T =
     enumValues<T>().firstOrNull { it.name == name } ?: default
 
 /** User settings, saved on every change. Reads are Compose state, so screens update on their own. */
@@ -91,6 +91,13 @@ class AppSettings(context: Context) {
     var stampFormat by mutableStateOf(enumOrDefault(prefs.getString("stamp_format", "").orEmpty(), StampFormat.ShortYearFirst))
         private set
     var frameColor by mutableStateOf(enumOrDefault(prefs.getString("frame_color", "").orEmpty(), FrameColor.Cream))
+        private set
+
+    var shutterSound by mutableStateOf(prefs.getBoolean("shutter_sound", true))
+        private set
+    var shutterVibration by mutableStateOf(prefs.getBoolean("shutter_vibration", true))
+        private set
+    var shutterBlink by mutableStateOf(prefs.getBoolean("shutter_blink", true))
         private set
 
     val presets: SnapshotStateList<LookPreset> = mutableStateListOf<LookPreset>().apply { addAll(readPresets()) }
@@ -130,6 +137,21 @@ class AppSettings(context: Context) {
     fun updateFrameColor(value: FrameColor) {
         frameColor = value
         prefs.edit().putString("frame_color", value.name).apply()
+    }
+
+    fun updateShutterSound(value: Boolean) {
+        shutterSound = value
+        prefs.edit().putBoolean("shutter_sound", value).apply()
+    }
+
+    fun updateShutterVibration(value: Boolean) {
+        shutterVibration = value
+        prefs.edit().putBoolean("shutter_vibration", value).apply()
+    }
+
+    fun updateShutterBlink(value: Boolean) {
+        shutterBlink = value
+        prefs.edit().putBoolean("shutter_blink", value).apply()
     }
 
     fun savePreset(preset: LookPreset) {

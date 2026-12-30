@@ -29,6 +29,7 @@ import kotlin.math.roundToInt
 /** Bakes the look into a recorded video with [LookEffect]. The date stamp is photo-only. */
 object VideoProcessor {
     private const val PROGRESS_POLL_MS = 200L
+    private const val OUTPUT_PREFIX = "lolacam_out_"
 
     /** Video encoders are happiest with sides that are multiples of this. */
     private const val ENCODER_BLOCK = 16
@@ -49,7 +50,7 @@ object VideoProcessor {
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(input)))
             .setEffects(Effects(emptyList(), ImmutableList.of<Effect>(look)))
             .build()
-        val output = File(context.cacheDir, "lolacam_out_${System.currentTimeMillis()}.mp4")
+        val output = File(context.cacheDir, "$OUTPUT_PREFIX${System.currentTimeMillis()}.mp4")
 
         return withContext(Dispatchers.Main) { export(context, edited, output, onProgress) }
     }
@@ -111,6 +112,12 @@ object VideoProcessor {
         poller.cancel()
         result
     }
+
+    fun deleteHalfDoneFiles(context: Context) {
+        context.cacheDir.listFiles { file -> file.name.startsWith(OUTPUT_PREFIX) }?.forEach { it.delete() }
+    }
+
+    fun isPlayable(file: File): Boolean = runCatching { uprightSize(file).first > 0 }.getOrDefault(false)
 
     /** Width and height as the viewer sees them, after the recorder's rotation flag. */
     private fun uprightSize(file: File): Pair<Int, Int> {

@@ -1,23 +1,28 @@
 package com.lolacam
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,73 +32,87 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class EditTab(val label: String) {
-    Filter("Filter"),
-    Grain("Grain"),
-    Vignette("Vignette"),
-    Dust("Dust"),
-    Leak("Leak"),
-    Frame("Frame"),
-    Stamp("Stamp"),
-    Crop("Crop"),
-    Looks("Looks"),
+private enum class EditTab(val label: String, val icon: ImageVector) {
+    Film("Film", LolaIcons.Film),
+    Effects("Effects", LolaIcons.Effects),
+    Frame("Frame", LolaIcons.Frame),
+    Crop("Crop", LolaIcons.Crop),
+    Looks("My looks", LolaIcons.Bookmark),
 }
 
 private const val PREVIEW_MAX_SIDE = 1200
-private val LANDSCAPE_CONTROLS_WIDTH = 320.dp
+private const val THUMB_MAX_SIDE = 240
+private val LANDSCAPE_CONTROLS_WIDTH = 330.dp
+private val OPTIONS_HEIGHT = 216.dp
 
+/** Saving writes over [savedAs], or adds a new photo when it is null. */
 @Composable
-fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings, onClose: () -> Unit) {
+fun EditorScreen(photo: Bitmap, initialParams: EditParams, savedAs: Uri?, settings: AppSettings, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var params by remember { mutableStateOf(initialParams) }
-    var tab by remember { mutableStateOf(EditTab.Filter) }
+    var tab by remember { mutableStateOf(EditTab.Film) }
     var saving by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
     var savingLook by remember { mutableStateOf(false) }
+    var confirmingDiscard by remember { mutableStateOf(false) }
 
     val previewSource = remember(photo) { photo.downscaled(PREVIEW_MAX_SIDE) }
+    val filmSample = remember(photo) { previewSource.downscaled(THUMB_MAX_SIDE).asImageBitmap() }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var original by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(params) {
-        preview = withContext(Dispatchers.Default) { Processor.render(previewSource, params) }
+    LaunchedEffect(previewSource) {
+        // One render at a time, always of the newest settings, however fast a slider moves.
+        snapshotFlow { params }.conflate().collect {
+            preview = withContext(Dispatchers.Default) { Processor.render(previewSource, it) }
+        }
     }
     LaunchedEffect(params.crop, params.rotationQuarterTurns) {
         original = withContext(Dispatchers.Default) { Processor.render(previewSource, params.withoutLook()) }
     }
 
+    fun leave() {
+        when {
+            saving -> Unit
+            params != initialParams -> confirmingDiscard = true
+            else -> onClose()
+        }
+    }
+    BackHandler { leave() }
+
+    fun save() {
+        saving = true
+        scope.launch {
+            val saved = runCatching { Darkroom.savePhoto(context, photo, params, savedAs) }.getOrNull()
+            saving = false
+            Toast.makeText(context, if (saved != null) "Photo saved" else "Could not save the photo", Toast.LENGTH_SHORT).show()
+            if (saved != null) onClose()
+        }
+    }
+
     val topBar: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onClose) { Text("BACK", color = Amber) }
-            Text(if (showOriginal) "ORIGINAL" else "EDIT", color = Cream)
-            TextButton(
+        TopBar(title = if (showOriginal) "Original" else "Edit", onClose = { leave() }) {
+            Button(
                 enabled = !saving,
-                onClick = {
-                    saving = true
-                    scope.launch {
-                        val saved = withContext(Dispatchers.Default) {
-                            Storage.saveToGallery(context, Processor.render(photo, params))
-                        }
-                        saving = false
-                        Toast.makeText(context, if (saved) "Saved to Pictures/lolacam" else "Save failed", Toast.LENGTH_SHORT).show()
-                    }
-                },
-            ) { Text(if (saving) "SAVING" else "SAVE", color = Amber) }
+                onClick = { save() },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                modifier = Modifier.padding(end = 8.dp),
+            ) { Text(if (saving) "Saving" else "Save") }
         }
     }
 
@@ -110,69 +129,98 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
         ) {
             val shown = if (showOriginal) original ?: preview else preview
             shown?.let {
-                Image(bitmap = it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "Photo being edited",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                )
             }
         }
     }
 
     val options: @Composable ColumnScope.() -> Unit = {
         when (tab) {
-            EditTab.Filter -> {
-                ChipRow(Filters.all, params.filter, { it.name }) { params = params.copy(filter = it) }
-                LabeledSlider("Intensity", params.filterStrength) { params = params.copy(filterStrength = it) }
+            EditTab.Film -> {
+                FilmStrip(
+                    sample = filmSample,
+                    selected = params.filter,
+                    presets = emptyList(),
+                    onFilm = { params = params.copy(filter = it) },
+                    onPreset = {},
+                )
+                LabeledSlider("Strength", params.filterStrength) { params = params.copy(filterStrength = it) }
             }
-            EditTab.Grain -> LabeledSlider("Grain", params.grain) { params = params.copy(grain = it) }
-            EditTab.Vignette -> LabeledSlider("Vignette", params.vignette) { params = params.copy(vignette = it) }
-            EditTab.Dust -> {
-                LabeledSlider("Dust and scratches", params.dust) { params = params.copy(dust = it) }
-                TextButton(onClick = { params = params.copy(dustSeed = params.dustSeed + 1) }) { Text("SHUFFLE", color = Amber) }
-            }
-            EditTab.Leak -> {
-                ChipRow(LeakStyle.entries, params.leakStyle, { it.label }) { params = params.copy(leakStyle = it) }
-                LabeledSlider("Light leak", params.leakStrength) { params = params.copy(leakStrength = it) }
+            EditTab.Effects -> {
+                LabeledSlider("Grain", params.grain) { params = params.copy(grain = it) }
+                LabeledSlider("Vignette", params.vignette) { params = params.copy(vignette = it) }
+                LabeledSlider("Dust", params.dust) { params = params.copy(dust = it) }
+                LabeledSlider("Light leak", if (params.leakStyle == LeakStyle.Off) 0f else params.leakStrength) {
+                    val style = if (params.leakStyle == LeakStyle.Off) LeakStyle.Warm else params.leakStyle
+                    params = params.copy(leakStyle = style, leakStrength = it)
+                }
+                ChipRow(LeakStyle.entries, params.leakStyle, { if (it == LeakStyle.Off) "No leak" else it.label }) {
+                    params = params.copy(leakStyle = it)
+                }
+                if (params.dust > 0f) {
+                    TextButton(onClick = { params = params.copy(dustSeed = params.dustSeed + 1) }, Modifier.padding(horizontal = 4.dp)) {
+                        Text("Shuffle dust")
+                    }
+                }
             }
             EditTab.Frame -> {
-                ChipRow(FrameStyle.entries, params.frame, { it.label }) { params = params.copy(frame = it) }
-                ChipRow(FrameColor.entries, params.frameColor, { it.label }) { params = params.copy(frameColor = it) }
-            }
-            EditTab.Stamp -> {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Date stamp", color = Cream)
-                    Switch(checked = params.stamp, onCheckedChange = { params = params.copy(stamp = it) })
+                ChipRow(FrameStyle.entries, params.frame, { if (it == FrameStyle.None) "No frame" else it.label }) {
+                    params = params.copy(frame = it)
                 }
-                ChipRow(StampFormat.entries, params.stampFormat, { it.label }) { params = params.copy(stampFormat = it) }
+                if (params.frame == FrameStyle.Polaroid) {
+                    ChipRow(FrameColor.entries, params.frameColor, { it.label }) { params = params.copy(frameColor = it) }
+                }
+                SwitchRow("Date stamp", params.stamp) { params = params.copy(stamp = it) }
+                if (params.stamp) {
+                    ChipRow(StampFormat.entries, params.stampFormat, { it.label }) { params = params.copy(stampFormat = it) }
+                }
             }
             EditTab.Crop -> {
                 ChipRow(CropRatio.entries, params.crop, { it.label }) { params = params.copy(crop = it) }
-                TextButton(onClick = { params = params.copy(rotationQuarterTurns = (params.rotationQuarterTurns + 1) % 4) }) {
-                    Text("ROTATE 90°", color = Amber)
+                TextButton(
+                    onClick = { params = params.copy(rotationQuarterTurns = (params.rotationQuarterTurns + 1) % 4) },
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    Icon(LolaIcons.Rotate, contentDescription = null)
+                    Text("Rotate", Modifier.padding(start = 8.dp))
                 }
             }
             EditTab.Looks -> {
-                if (settings.presets.isNotEmpty()) {
-                    ChipRow(settings.presets.toList(), null, { "★ ${it.name}" }) { params = it.applyTo(params) }
+                if (settings.presets.isEmpty()) {
+                    Text("Save a mix of film and effects to use it again.", color = Dim, modifier = Modifier.padding(horizontal = 16.dp))
                 } else {
-                    Text("No saved looks yet.", color = Cream)
+                    ChipRow(settings.presets.toList(), null, { "★ ${it.name}" }) { params = it.applyTo(params) }
                 }
-                TextButton(onClick = { savingLook = true }) { Text("SAVE CURRENT LOOK", color = Amber) }
+                TextButton(onClick = { savingLook = true }, Modifier.padding(horizontal = 4.dp)) { Text("Save this look") }
             }
         }
     }
 
-    val tabs: @Composable () -> Unit = { ChipRow(EditTab.entries, tab, { it.label }) { tab = it } }
+    val tabs: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
+            EditTab.entries.forEach { IconTab(it.icon, it.label, active = it == tab, Modifier.weight(1f)) { tab = it } }
+        }
+    }
+
+    val scrollingOptions: @Composable (Modifier) -> Unit = { modifier ->
+        Column(
+            modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = options,
+        )
+    }
 
     if (isLandscape()) {
         Row(Modifier.fillMaxSize()) {
             picture(Modifier.weight(1f).fillMaxHeight())
-            Column(
-                Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight().padding(horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Column(Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight()) {
                 topBar()
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) { options() }
+                scrollingOptions(Modifier.weight(1f))
                 tabs()
             }
         }
@@ -180,13 +228,8 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
         Column(Modifier.fillMaxSize()) {
             topBar()
             picture(Modifier.weight(1f).fillMaxWidth())
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().height(130.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) { options() }
-                tabs()
-            }
+            scrollingOptions(Modifier.height(OPTIONS_HEIGHT))
+            tabs()
         }
     }
 
@@ -198,6 +241,17 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
                 savingLook = false
             },
             onDismiss = { savingLook = false },
+        )
+    }
+
+    if (confirmingDiscard) {
+        ConfirmDialog(
+            title = "Discard your changes?",
+            message = "The photo goes back to how it was.",
+            confirm = "Discard",
+            cancel = "Keep editing",
+            onConfirm = onClose,
+            onDismiss = { confirmingDiscard = false },
         )
     }
 }
