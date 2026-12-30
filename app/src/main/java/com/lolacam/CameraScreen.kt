@@ -8,6 +8,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -82,6 +86,7 @@ import java.io.File
 import kotlin.math.abs
 
 private const val LEVEL_TOLERANCE_DEGREES = 1.5f
+private val LANDSCAPE_CONTROLS_WIDTH = 300.dp
 private const val GRAIN_TICK_MS = 90L
 private const val EFFECT_ON_AMOUNT = 0.5f
 
@@ -130,7 +135,9 @@ fun CameraScreen(
     val look = camera.look
     val mode = camera.mode
     val useFrontCamera = camera.useFrontCamera
-    val roll by rememberRollDegrees(camera.levelEnabled)
+    val landscape = isLandscape()
+    val displayRotation by rememberDisplayRotation()
+    val roll by rememberRollDegrees(camera.levelEnabled, displayRotation)
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -151,6 +158,13 @@ fun CameraScreen(
     }
 
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // The activity is not recreated on rotation, so the use cases have to be told.
+    LaunchedEffect(displayRotation) {
+        preview.targetRotation = displayRotation
+        imageCapture.targetRotation = displayRotation
+        videoCapture.targetRotation = displayRotation
+    }
 
     LaunchedEffect(useFrontCamera, mode) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -266,22 +280,15 @@ fun CameraScreen(
         if (target == CaptureMode.Video && !audioGranted) audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("LOLACAM", color = Amber)
-            Row {
-                ToggleChip("GRID", settings.showGrid) { settings.updateShowGrid(!settings.showGrid) }
-                ToggleChip("LEVEL", camera.levelEnabled) { camera.levelEnabled = !camera.levelEnabled }
-                if (hasFrontCamera) ToggleChip("FLIP", useFrontCamera) { if (recording == null) camera.useFrontCamera = !camera.useFrontCamera }
-                ToggleChip("SETTINGS", false, onOpenSettings)
-            }
-        }
+    val toggles: @Composable () -> Unit = {
+        ToggleChip("GRID", settings.showGrid) { settings.updateShowGrid(!settings.showGrid) }
+        ToggleChip("LEVEL", camera.levelEnabled) { camera.levelEnabled = !camera.levelEnabled }
+        if (hasFrontCamera) ToggleChip("FLIP", useFrontCamera) { if (recording == null) camera.useFrontCamera = !camera.useFrontCamera }
+        ToggleChip("SETTINGS", false, onOpenSettings)
+    }
 
-        Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
+    val viewport: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier) {
             val shownLook = when {
                 showOriginal -> look.withoutLook()
                 mode == CaptureMode.Video -> look.copy(stamp = false)
@@ -289,17 +296,23 @@ fun CameraScreen(
             }
             LivePreview(
                 look = shownLook,
-                landscape = false,
+                landscape = landscape,
                 grainPhase = grainPhase,
                 modifier = Modifier.fillMaxSize(),
-                camera = { AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize()) },
+                camera = {
+                    AndroidView(
+                        // The same view moves between the portrait and landscape layouts.
+                        factory = { previewView.also { (it.parent as? ViewGroup)?.removeView(it) } },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                },
                 guides = {
                     if (settings.showGrid) GridOverlay()
                     if (camera.levelEnabled) LevelOverlay(roll)
                 },
             )
             if (showOriginal) Text("ORIGINAL", color = Cream, modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
-            if (recording != null) Text("● REC %d:%02d".format(recordedSeconds / 60, recordedSeconds % 60), color = Color.Red, modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
+            if (recording != null) Text("● REC %d:%02d".format(recordedSeconds / 60, recordedSeconds % 60), color = Color.Red, modifier = Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp))
             if (processingVideo) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -318,46 +331,73 @@ fun CameraScreen(
                 },
             )
         }
+    }
 
-        Column(
-            Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.SpaceEvenly,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                items(settings.presets.toList()) { preset ->
-                    FilterChip(selected = false, onClick = { camera.look = preset.applyTo(look) }, label = { Text("★ ${preset.name}") })
-                }
-                items(Filters.all) { option ->
-                    FilterChip(selected = option == look.filter, onClick = { camera.look = look.copy(filter = option) }, label = { Text(option.name) })
-                }
+    val controls: @Composable ColumnScope.() -> Unit = {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+            items(settings.presets.toList()) { preset ->
+                FilterChip(selected = false, onClick = { camera.look = preset.applyTo(look) }, label = { Text("★ ${preset.name}") })
             }
-            EffectToggles(
-                look = look,
-                settings = settings,
-                canStamp = mode == CaptureMode.Photo,
-                onChange = { camera.look = it },
-                onSaveLook = { savingLook = true },
+            items(Filters.all) { option ->
+                FilterChip(selected = option == look.filter, onClick = { camera.look = look.copy(filter = option) }, label = { Text(option.name) })
+            }
+        }
+        EffectToggles(
+            look = look,
+            settings = settings,
+            canStamp = mode == CaptureMode.Photo,
+            onChange = { camera.look = it },
+            onSaveLook = { savingLook = true },
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onOpenLibrary) { Text("LIBRARY", color = Amber) }
+            Box(
+                Modifier
+                    .size(64.dp)
+                    .border(BorderStroke(3.dp, if (recording != null) Color.Red else Amber), CircleShape)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(if (mode == CaptureMode.Video) Color(0xFFD94A3A) else Cream)
+                    .clickable { onShutter() },
             )
+            TextButton(onClick = { switchMode(if (mode == CaptureMode.Photo) CaptureMode.Video else CaptureMode.Photo) }) {
+                Text(mode.label, color = Amber)
+            }
+        }
+    }
+
+    if (landscape) {
+        Row(Modifier.fillMaxSize()) {
+            viewport(Modifier.weight(1f).fillMaxHeight())
+            Column(
+                Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(Modifier.horizontalScroll(rememberScrollState())) { toggles() }
+                controls()
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onOpenLibrary) { Text("LIBRARY", color = Amber) }
-                Box(
-                    Modifier
-                        .size(64.dp)
-                        .border(BorderStroke(3.dp, if (recording != null) Color.Red else Amber), CircleShape)
-                        .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(if (mode == CaptureMode.Video) Color(0xFFD94A3A) else Cream)
-                        .clickable { onShutter() },
-                )
-                TextButton(onClick = { switchMode(if (mode == CaptureMode.Photo) CaptureMode.Video else CaptureMode.Photo) }) {
-                    Text(mode.label, color = Amber)
-                }
+                Text("LOLACAM", color = Amber)
+                Row { toggles() }
             }
+            viewport(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+            Column(
+                Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) { controls() }
         }
     }
 

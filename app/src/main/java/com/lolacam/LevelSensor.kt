@@ -13,21 +13,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.atan2
 
-/** Phone roll in degrees (portrait). Only listens to the sensor while [enabled]. */
+/** Roll away from level for the way the screen is turned. Only listens to the sensor while [enabled]. */
 @Composable
-fun rememberRollDegrees(enabled: Boolean): FloatState {
+fun rememberRollDegrees(enabled: Boolean, displayRotation: Int): FloatState {
     val context = LocalContext.current
     val roll = remember { mutableFloatStateOf(0f) }
 
-    DisposableEffect(enabled) {
+    DisposableEffect(enabled, displayRotation) {
         if (!enabled) return@DisposableEffect onDispose { }
 
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val turned = surfaceRotationDegrees(displayRotation)
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val measured = Math.toDegrees(atan2(event.values[0].toDouble(), event.values[1].toDouble())).toFloat()
-                roll.floatValue += (measured - roll.floatValue) * 0.15f
+                val measured = Math.toDegrees(atan2(event.values[0].toDouble(), event.values[1].toDouble())).toFloat() - turned
+                val change = wrapDegrees(measured - roll.floatValue)
+                roll.floatValue = wrapDegrees(roll.floatValue + change * 0.15f)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -37,3 +39,5 @@ fun rememberRollDegrees(enabled: Boolean): FloatState {
     }
     return roll
 }
+
+private fun wrapDegrees(degrees: Float) = ((degrees + 540f) % 360f) - 180f

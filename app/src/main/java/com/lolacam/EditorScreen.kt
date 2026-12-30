@@ -7,6 +7,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +51,7 @@ private enum class EditTab(val label: String) {
 }
 
 private const val PREVIEW_MAX_SIDE = 1200
+private val LANDSCAPE_CONTROLS_WIDTH = 320.dp
 
 @Composable
 fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings, onClose: () -> Unit) {
@@ -67,7 +73,7 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
         original = withContext(Dispatchers.Default) { Processor.render(previewSource, params.withoutLook()) }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    val topBar: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -89,9 +95,11 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
                 },
             ) { Text(if (saving) "SAVING" else "SAVE", color = Amber) }
         }
+    }
 
+    val picture: @Composable (Modifier) -> Unit = { modifier ->
         Box(
-            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+            modifier.pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     showOriginal = true
                     tryAwaitRelease()
@@ -105,52 +113,80 @@ fun EditorScreen(photo: Bitmap, initialParams: EditParams, settings: AppSettings
                 Image(bitmap = it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(8.dp))
             }
         }
+    }
 
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.fillMaxWidth().height(130.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when (tab) {
-                    EditTab.Filter -> {
-                        ChipRow(Filters.all, params.filter, { it.name }) { params = params.copy(filter = it) }
-                        LabeledSlider("Intensity", params.filterStrength) { params = params.copy(filterStrength = it) }
-                    }
-                    EditTab.Grain -> LabeledSlider("Grain", params.grain) { params = params.copy(grain = it) }
-                    EditTab.Vignette -> LabeledSlider("Vignette", params.vignette) { params = params.copy(vignette = it) }
-                    EditTab.Dust -> {
-                        LabeledSlider("Dust and scratches", params.dust) { params = params.copy(dust = it) }
-                        TextButton(onClick = { params = params.copy(dustSeed = params.dustSeed + 1) }) { Text("SHUFFLE", color = Amber) }
-                    }
-                    EditTab.Leak -> {
-                        ChipRow(LeakStyle.entries, params.leakStyle, { it.label }) { params = params.copy(leakStyle = it) }
-                        LabeledSlider("Light leak", params.leakStrength) { params = params.copy(leakStrength = it) }
-                    }
-                    EditTab.Frame -> {
-                        ChipRow(FrameStyle.entries, params.frame, { it.label }) { params = params.copy(frame = it) }
-                        ChipRow(FrameColor.entries, params.frameColor, { it.label }) { params = params.copy(frameColor = it) }
-                    }
-                    EditTab.Stamp -> {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Date stamp", color = Cream)
-                            Switch(checked = params.stamp, onCheckedChange = { params = params.copy(stamp = it) })
-                        }
-                        ChipRow(StampFormat.entries, params.stampFormat, { it.label }) { params = params.copy(stampFormat = it) }
-                    }
-                    EditTab.Crop -> {
-                        ChipRow(CropRatio.entries, params.crop, { it.label }) { params = params.copy(crop = it) }
-                        TextButton(onClick = { params = params.copy(rotationQuarterTurns = (params.rotationQuarterTurns + 1) % 4) }) {
-                            Text("ROTATE 90°", color = Amber)
-                        }
-                    }
-                    EditTab.Looks -> {
-                        if (settings.presets.isNotEmpty()) {
-                            ChipRow(settings.presets.toList(), null, { "★ ${it.name}" }) { params = it.applyTo(params) }
-                        } else {
-                            Text("No saved looks yet.", color = Cream)
-                        }
-                        TextButton(onClick = { savingLook = true }) { Text("SAVE CURRENT LOOK", color = Amber) }
-                    }
+    val options: @Composable ColumnScope.() -> Unit = {
+        when (tab) {
+            EditTab.Filter -> {
+                ChipRow(Filters.all, params.filter, { it.name }) { params = params.copy(filter = it) }
+                LabeledSlider("Intensity", params.filterStrength) { params = params.copy(filterStrength = it) }
+            }
+            EditTab.Grain -> LabeledSlider("Grain", params.grain) { params = params.copy(grain = it) }
+            EditTab.Vignette -> LabeledSlider("Vignette", params.vignette) { params = params.copy(vignette = it) }
+            EditTab.Dust -> {
+                LabeledSlider("Dust and scratches", params.dust) { params = params.copy(dust = it) }
+                TextButton(onClick = { params = params.copy(dustSeed = params.dustSeed + 1) }) { Text("SHUFFLE", color = Amber) }
+            }
+            EditTab.Leak -> {
+                ChipRow(LeakStyle.entries, params.leakStyle, { it.label }) { params = params.copy(leakStyle = it) }
+                LabeledSlider("Light leak", params.leakStrength) { params = params.copy(leakStrength = it) }
+            }
+            EditTab.Frame -> {
+                ChipRow(FrameStyle.entries, params.frame, { it.label }) { params = params.copy(frame = it) }
+                ChipRow(FrameColor.entries, params.frameColor, { it.label }) { params = params.copy(frameColor = it) }
+            }
+            EditTab.Stamp -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Date stamp", color = Cream)
+                    Switch(checked = params.stamp, onCheckedChange = { params = params.copy(stamp = it) })
+                }
+                ChipRow(StampFormat.entries, params.stampFormat, { it.label }) { params = params.copy(stampFormat = it) }
+            }
+            EditTab.Crop -> {
+                ChipRow(CropRatio.entries, params.crop, { it.label }) { params = params.copy(crop = it) }
+                TextButton(onClick = { params = params.copy(rotationQuarterTurns = (params.rotationQuarterTurns + 1) % 4) }) {
+                    Text("ROTATE 90°", color = Amber)
                 }
             }
-            ChipRow(EditTab.entries, tab, { it.label }) { tab = it }
+            EditTab.Looks -> {
+                if (settings.presets.isNotEmpty()) {
+                    ChipRow(settings.presets.toList(), null, { "★ ${it.name}" }) { params = it.applyTo(params) }
+                } else {
+                    Text("No saved looks yet.", color = Cream)
+                }
+                TextButton(onClick = { savingLook = true }) { Text("SAVE CURRENT LOOK", color = Amber) }
+            }
+        }
+    }
+
+    val tabs: @Composable () -> Unit = { ChipRow(EditTab.entries, tab, { it.label }) { tab = it } }
+
+    if (isLandscape()) {
+        Row(Modifier.fillMaxSize()) {
+            picture(Modifier.weight(1f).fillMaxHeight())
+            Column(
+                Modifier.width(LANDSCAPE_CONTROLS_WIDTH).fillMaxHeight().padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                topBar()
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) { options() }
+                tabs()
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            topBar()
+            picture(Modifier.weight(1f).fillMaxWidth())
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().height(130.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) { options() }
+                tabs()
+            }
         }
     }
 
