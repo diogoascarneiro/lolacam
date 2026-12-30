@@ -1,8 +1,11 @@
 package com.lolacam
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -16,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -39,6 +44,16 @@ fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit) {
 @Composable
 fun ToggleChip(label: String, selected: Boolean, onClick: () -> Unit) {
     TextButton(onClick = onClick) { Text(label, color = if (selected) Amber else Color.Gray) }
+}
+
+/** BACK on the left, the screen's name in the middle, its actions on the right. */
+@Composable
+fun TopBar(title: String, onClose: () -> Unit, actions: @Composable () -> Unit = {}) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        TextButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) { Text("BACK", color = Amber) }
+        Text(title, color = Cream, modifier = Modifier.align(Alignment.Center))
+        Box(Modifier.align(Alignment.CenterEnd)) { actions() }
+    }
 }
 
 @Composable

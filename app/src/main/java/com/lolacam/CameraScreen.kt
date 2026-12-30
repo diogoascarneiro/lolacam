@@ -98,7 +98,7 @@ private enum class CaptureMode(val label: String) { Photo("PHOTO"), Video("VIDEO
 fun CameraScreen(
     settings: AppSettings,
     onCaptured: (Bitmap, EditParams) -> Unit,
-    onOpenGallery: () -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -120,7 +120,7 @@ fun CameraScreen(
         ) {
             Text("lolacam needs the camera to shoot photos.")
             TextButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
-            TextButton(onClick = onOpenGallery) { Text("Open gallery instead") }
+            TextButton(onClick = onOpenLibrary) { Text("Open library instead") }
         }
         return
     }
@@ -351,7 +351,7 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onOpenGallery) { Text("GALLERY", color = Amber) }
+                TextButton(onClick = onOpenLibrary) { Text("LIBRARY", color = Amber) }
                 Box(
                     Modifier
                         .size(64.dp)

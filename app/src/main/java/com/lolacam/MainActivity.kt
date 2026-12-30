@@ -1,6 +1,7 @@
 package com.lolacam
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -34,12 +35,15 @@ private fun App() {
     val settings = remember { AppSettings(context) }
     var editing by remember { mutableStateOf<EditSession?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
+    var showingLibrary by remember { mutableStateOf(false) }
+
+    fun edit(uri: Uri) {
+        val params = settings.startingParams(Filters.all.first()).copy(takenAt = Storage.takenAt(context, uri))
+        editing = EditSession(Storage.loadFromUri(context, uri), params)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            val params = settings.startingParams(Filters.all.first()).copy(takenAt = Storage.takenAt(context, uri))
-            editing = EditSession(Storage.loadFromUri(context, uri), params)
-        }
+        if (uri != null) edit(uri)
     }
 
     val session = editing
@@ -48,15 +52,23 @@ private fun App() {
             BackHandler { showingSettings = false }
             SettingsScreen(settings = settings, onClose = { showingSettings = false })
         }
-        session == null -> CameraScreen(
-            settings = settings,
-            onCaptured = { photo, params -> editing = EditSession(photo, params) },
-            onOpenGallery = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            onOpenSettings = { showingSettings = true },
-        )
-        else -> {
+        session != null -> {
             BackHandler { editing = null }
             EditorScreen(photo = session.photo, initialParams = session.params, settings = settings, onClose = { editing = null })
         }
+        showingLibrary -> {
+            BackHandler { showingLibrary = false }
+            LibraryScreen(
+                onClose = { showingLibrary = false },
+                onImport = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onEdit = { edit(it.uri) },
+            )
+        }
+        else -> CameraScreen(
+            settings = settings,
+            onCaptured = { photo, params -> editing = EditSession(photo, params) },
+            onOpenLibrary = { showingLibrary = true },
+            onOpenSettings = { showingSettings = true },
+        )
     }
 }
